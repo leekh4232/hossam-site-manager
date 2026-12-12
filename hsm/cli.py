@@ -69,10 +69,10 @@ def _run(args: list[str]) -> int:
     if args and args[0] in TOOLS:
         return _site_command(args[0], args[1:])
     match args:
-        case []:
+        case [] | ["--tray"]:
             if FROZEN:
                 name = "Hossam Site Manager.exe" if WIN else "Hossam Site Manager"
-                subprocess.Popen([str(Path(sys.executable).with_name(name))])
+                subprocess.Popen([str(Path(sys.executable).with_name(name)), *args])
             else:
                 from .gui import main as gui
                 return gui()

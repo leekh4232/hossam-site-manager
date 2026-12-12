@@ -1,17 +1,21 @@
-"""로그인하면 관리자가 저절로 켜지고, 죽으면 다시 뜨게 등록함. 맥은 LaunchAgent, Windows 는 작업 스케줄러."""
+"""로그인하면 관리자와 트레이 아이콘이 저절로 켜지게 등록함. 관리자는 죽으면 다시 뜸.
+
+관리자는 맥은 LaunchAgent, Windows 는 작업 스케줄러로 등록함. 트레이는 맥은 또 다른 LaunchAgent, Windows 는 Run 키를 씀.
+"""
 from __future__ import annotations
 
 import hashlib
 import os
 import plistlib
 import subprocess
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 from .client import command, shut_down, start_up
-from .util import DATA, HOME, WIN, HsmError, run, windows_user
+from .util import DATA, FROZEN, HOME, WIN, HsmError, run, windows_user
 
 # 데이터 폴더를 따로 준 경우(시험) 실제 등록과 이름이 겹치지 않게 함
 _TEST = os.environ.get("HSM_DATA_DIR")
@@ -19,6 +23,9 @@ _SUFFIX = f"-{hashlib.sha256(str(DATA).encode()).hexdigest()[:8]}" if _TEST else
 LABEL = f"io.github.leekh4232.hossam-site-manager{_SUFFIX}"
 _TASK = f"\\hossam-site-manager\\manager{_SUFFIX}"
 _FILE = DATA / "run" / "task.xml" if WIN else HOME / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+TRAY_FLAG = "--tray"  # 창 없이 트레이에만 뜸
+_TRAY_FILE = HOME / "Library" / "LaunchAgents" / f"{LABEL}.tray.plist"
+_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 _LOG = DATA / "logs" / "manager.log"
 
 
@@ -68,11 +75,46 @@ def set_enabled(on: bool) -> None:
         _LOG.parent.mkdir(parents=True, exist_ok=True)
         _FILE.parent.mkdir(parents=True, exist_ok=True)
         _register()
+        _register_tray()
     else:
         if WIN:
             run(["schtasks", "/Delete", "/TN", _TASK, "/F"])
         _FILE.unlink(missing_ok=True)
+        _unregister_tray()
     start_up()
+
+
+def _tray_command() -> list[str]:
+    exe = Path(sys.executable)
+    if FROZEN:
+        return [str(exe.with_name("Hossam Site Manager.exe" if WIN else "Hossam Site Manager")), TRAY_FLAG]
+    return [str(exe.with_name("pythonw.exe") if WIN else exe), "-m", "hsm", TRAY_FLAG]
+
+
+def _register_tray() -> None:
+    """다음 로그인부터 적용됨. 지금 떠 있는 트레이는 그대로 둠"""
+    if WIN:
+        import winreg
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, _RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, f"hossam-site-manager{_SUFFIX}", 0, winreg.REG_SZ, subprocess.list2cmdline(_tray_command()))
+        return
+    _TRAY_FILE.write_bytes(plistlib.dumps({
+        "Label": f"{LABEL}.tray", "ProgramArguments": _tray_command(), "RunAtLoad": True, "LimitLoadToSessionType": "Aqua",
+        **({"EnvironmentVariables": {"HSM_DATA_DIR": str(DATA)}} if _TEST else {}),
+    }))
+
+
+def _unregister_tray() -> None:
+    # 맥에서 bootout 하면 이 명령을 부른 트레이 앱까지 꺼지므로 파일만 지움
+    if WIN:
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+                winreg.DeleteValue(key, f"hossam-site-manager{_SUFFIX}")
+        except FileNotFoundError:
+            pass
+        return
+    _TRAY_FILE.unlink(missing_ok=True)
 
 
 def _register() -> None:

@@ -1,18 +1,22 @@
-"""관리 창. 관리자와 다른 프로세스로 떠서, 창을 닫으면 창이 쓰던 메모리가 모두 비워짐."""
+"""관리 창과 트레이 아이콘. 관리자와 다른 프로세스로 뜨고, 창을 닫아도 트레이에 남음."""
 from __future__ import annotations
 
+import ctypes
+import hashlib
 import sys
 import threading
+import time
 from html import escape
 
 from PySide6.QtCore import QLibraryInfo, QObject, QRunnable, Qt, QThreadPool, QTimer, QTranslator, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFontDatabase, QIcon, QImage, QIntValidator, QPixmap
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
-                               QTextBrowser, QVBoxLayout, QWidget)
+                               QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
+                               QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget)
 
 from . import __version__, autostart, client, theme, update
-from .util import ASSETS, FROZEN, HsmError
+from .util import ASSETS, DATA, FROZEN, HsmError
 
 TITLE = "Hossam Site Manager"
 # 밝은·어두운 바탕 어디에서나 읽히는 중간 밝기의 색
@@ -504,7 +508,8 @@ class Window(QMainWindow):
         self.setWindowTitle(TITLE)
         self.resize(860, 560)
         self.shown: list | None = None
-        self.loading = False
+        self.loading = self.lost = self.ready = False
+        self.born = time.monotonic()
 
         self.add = button("사이트 추가", lambda: self.edit(None), "primary")
         self.add.setEnabled(False)
@@ -539,12 +544,94 @@ class Window(QMainWindow):
 
         self.timer = QTimer(self, interval=2000)
         self.timer.timeout.connect(self.refresh)
+        self.menu = QMenu(self)
+        self.menu.aboutToShow.connect(self._fill_menu)
+        self._fill_menu()  # 맥은 빈 메뉴를 열지 않음
+        self.tray = QSystemTrayIcon(QApplication.windowIcon(), self)
+        self.tray.setToolTip(TITLE)
+        self.tray.setContextMenu(self.menu)
+        self.tray.activated.connect(self._tray_clicked)
+        self.tray.show()
+        QApplication.instance().applicationStateChanged.connect(self._activated)
         in_background(client.start_up, self._started, self.say)
 
+    # ---- 트레이와 창 열기
+
+    def _fill_menu(self) -> None:
+        m = self.menu
+        m.clear()
+        m.addAction("관리 창 열기", self.open)
+        m.addSeparator()
+        for s in self.shown or []:
+            sub = m.addMenu(f"{s['id']} · {STATES[s['state']][0]}")
+            if s["state"] == "stopped":
+                sub.addAction("시작", lambda s=s: self.act("start", s))
+                continue
+            sub.addAction("브라우저로 열기", lambda s=s: QDesktopServices.openUrl(QUrl(s["url"]))).setEnabled(s["state"] == "running")
+            sub.addAction("재시작", lambda s=s: self.act("restart", s))
+            sub.addAction("중지", lambda s=s: self.act("stop", s))
+        if not self.shown:
+            m.addAction("등록한 사이트 없음" if self.ready else "관리자를 켜는 중").setEnabled(False)
+        m.addSeparator()
+        auto = m.addAction("로그인할 때 자동 시작", lambda: self._autostart(not autostart.enabled()))
+        auto.setCheckable(True)
+        auto.setChecked(autostart.enabled())
+        auto.setEnabled(self.auto.isEnabled())
+        m.addAction("업데이트 확인", self._check_from_tray)
+        m.addSeparator()
+        m.addAction("앱 종료 (사이트는 계속 열림)", QApplication.quit)
+        m.addAction("모두 끄고 종료", self._shut_down)
+
+    def _tray_clicked(self, reason) -> None:
+        # 맥은 왼쪽 단추로 눌러도 메뉴가 열리므로 창은 메뉴에서 엶
+        if sys.platform != "darwin" and reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.open()
+
+    def _activated(self, state) -> None:
+        # 맥에서 실행 중인 앱을 다시 열면 새로 뜨지 않고 활성화만 됨. 시작할 때의 활성화는 건너뜀
+        if sys.platform == "darwin" and state == Qt.ApplicationState.ApplicationActive and not self.isVisible() and time.monotonic() - self.born > 3:
+            self.open()
+
+    def showEvent(self, event) -> None:
+        show_in_dock(True)
+        super().showEvent(event)
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        if not event.spontaneous():  # 최소화가 아니라 닫은 것
+            show_in_dock(False)
+
+    def open(self, check: bool = True) -> None:
+        hidden = not self.isVisible()
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        top = QApplication.activeModalWidget() or self
+        top.raise_()
+        top.activateWindow()
+        if not hidden:
+            return
+        if not self.ready or self.lost:
+            in_background(client.start_up, self._started, self.say)
+        else:
+            self.refresh()
+            if check:
+                self._news()
+
+    def _check_from_tray(self) -> None:
+        self.open(check=False)
+        if not QApplication.activeModalWidget():
+            self.check_update(True)
+
     def _started(self, _=None) -> None:
+        self.ready = True
         self.add.setEnabled(True)
         self.refresh()
         self.timer.start()
+        if self.isVisible():
+            self._news()
+
+    def _news(self) -> None:
+        """지난 업데이트의 실패나 새 버전을 알림. 트레이에만 있을 때는 창을 열 때까지 미룸"""
         if error := update.take_error():
             QMessageBox.warning(self, "업데이트 실패", f"업데이트하지 못해 원래 버전({__version__})으로 다시 열었습니다.\n\n{error}")
         else:
@@ -555,8 +642,10 @@ class Window(QMainWindow):
         self.note.setVisible(bool(message))
 
     def refresh(self) -> None:
-        if self.loading or self.isMinimized():
+        if self.loading:
             return
+        # 창이 안 보이면 트레이 메뉴에 쓸 상태만 있으면 되므로 천천히 물음
+        self.timer.setInterval(2000 if self.isVisible() and not self.isMinimized() else 5000)
         self.loading = True
         in_background(lambda: client.post("list")["sites"], self._show, self._lost)
 
@@ -567,7 +656,7 @@ class Window(QMainWindow):
 
     def _show(self, sites: list) -> None:
         self.loading = False
-        if getattr(self, "lost", False):
+        if self.lost:
             self.lost = False
             self.say()
         if sites == self.shown:
@@ -594,6 +683,8 @@ class Window(QMainWindow):
 
         def done(message: str) -> None:
             self.say(message)
+            if message and not self.isVisible():
+                self.tray.showMessage(TITLE, message, QSystemTrayIcon.MessageIcon.Warning)
             self.shown = None
             self.refresh()
 
@@ -626,6 +717,9 @@ class Window(QMainWindow):
         in_background(lambda: autostart.set_enabled(on), lambda _: done(""), done)
 
     def _shut_down(self) -> None:
+        self.open(check=False)
+        if QApplication.activeModalWidget():
+            return
         if QMessageBox.question(self, "모두 끄기", "관리자와 모든 사이트를 끌까요?\n창만 닫으면 사이트는 계속 열려 있습니다.") != QMessageBox.StandardButton.Yes:
             return
         self.timer.stop()
@@ -652,8 +746,38 @@ class Window(QMainWindow):
         in_background(lambda: update.find_update(__version__, manual), done, failed)
 
 
+def show_in_dock(on: bool) -> None:
+    """맥에서 창이 없을 때는 Dock 에서 빠지고 메뉴 막대에만 남음"""
+    if sys.platform != "darwin" or QApplication.platformName() != "cocoa":
+        return
+    objc = ctypes.CDLL("/usr/lib/libobjc.dylib")
+    objc.objc_getClass.restype = objc.sel_registerName.restype = ctypes.c_void_p
+    objc.objc_getClass.argtypes = objc.sel_registerName.argtypes = [ctypes.c_char_p]
+    address = ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
+    ns_app = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(address)(
+        objc.objc_getClass(b"NSApplication"), objc.sel_registerName(b"sharedApplication"))
+    # 0: 일반 앱, 1: Dock 에 나오지 않는 앱
+    ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long)(address)(
+        ns_app, objc.sel_registerName(b"setActivationPolicy:"), 0 if on else 1)
+
+
 def main() -> int:
+    in_tray = autostart.TRAY_FLAG in sys.argv
     app = QApplication(sys.argv[:1])
+    # 이미 떠 있으면 그 창을 열고 끝냄. 트레이 아이콘이 둘 생기지 않게 함
+    channel = f"hsm-{hashlib.sha256(str(DATA).encode()).hexdigest()[:12]}"
+    other = QLocalSocket()
+    other.connectToServer(channel)
+    if other.waitForConnected(1000):
+        other.write(b"tray" if in_tray else b"open")
+        other.waitForBytesWritten(1000)
+        other.disconnectFromServer()
+        return 0
+    QLocalServer.removeServer(channel)  # 강제로 끝난 앱이 남긴 것
+    server = QLocalServer(app)
+    server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+    server.listen(channel)
+    app.setQuitOnLastWindowClosed(False)
     app.setApplicationName(TITLE)
     app.setWindowIcon(QIcon(str(ASSETS / "icon.png")))
     ko = QTranslator(app)  # 확인 창의 Yes·No 를 한글로 보임
@@ -661,5 +785,15 @@ def main() -> int:
         app.installTranslator(ko)
     theme.apply(app)
     window = Window()
-    window.show()
+
+    def called() -> None:
+        peer = server.nextPendingConnection()
+        peer.disconnected.connect(peer.deleteLater)
+        peer.readyRead.connect(lambda: window.open() if bytes(peer.readAll().data()) == b"open" else None)
+
+    server.newConnection.connect(called)
+    if in_tray:
+        show_in_dock(False)
+    else:
+        window.show()
     return app.exec()
