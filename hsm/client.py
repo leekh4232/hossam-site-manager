@@ -24,8 +24,14 @@ def command(*args: str) -> list[str]:
 def post(name: str, args: dict | None = None):
     """관리자가 꺼져 있으면 ConnectionError"""
     token = DATA / "token"
-    c = http.client.HTTPConnection("127.0.0.1", config()["port"], timeout=120)
+    c = http.client.HTTPConnection("127.0.0.1", config()["port"], timeout=5)
     try:
+        # 방화벽 설정에 따라 닫힌 포트가 거절 대신 시간 초과로 끝나기도 함. 둘 다 꺼진 것으로 봄
+        try:
+            c.connect()
+        except TimeoutError:
+            raise ConnectionError("관리자가 응답하지 않음") from None
+        c.sock.settimeout(120)
         c.request("POST", f"/{name}", json.dumps(args or {}), {"Authorization": f"Bearer {token.read_text() if token.exists() else ''}"})
         r = c.getresponse()
         status, body = r.status, r.read()
