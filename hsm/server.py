@@ -9,6 +9,7 @@ import sys
 import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 
 from . import manager
 from .util import DATA, FROZEN, WIN, HsmError, config, ensure_data_dir, write_private
@@ -68,6 +69,10 @@ def serve() -> None:
     class Server(ThreadingHTTPServer):
         daemon_threads = True
         allow_reuse_address = not WIN  # Windows 에서는 남이 쓰는 포트까지 열리는 뜻이라 끔
+
+        def server_bind(self) -> None:
+            # HTTPServer 의 것은 컴퓨터 이름을 DNS 로 찾느라 수십 초 걸릴 수 있음. 그 이름은 쓰지 않음
+            TCPServer.server_bind(self)
 
     # 포트를 먼저 잡아, 관리자가 둘 떠서 같은 사이트를 건드리는 일을 막음
     server = Server(("127.0.0.1", config()["port"]), Handler)
