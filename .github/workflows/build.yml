@@ -1,0 +1,57 @@
+name: build
+
+# 태그(v*)를 push 하면 맥·Windows 용을 만들어 릴리스에 붙임. 자동 업데이트가 이 파일을 받음
+# 태그 없이 빌드만 확인하려면 Actions 화면에서 수동 실행함
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 태그와 프로그램 버전이 같은지 확인
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: grep -q "__version__ = \"${GITHUB_REF_NAME#v}\"" hsm/__init__.py
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q
+      - run: pyinstaller --noconfirm hsm.spec
+      - name: 맥 앱 압축
+        if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent "dist/Hossam Site Manager.app" hossam-site-manager-macos-arm64.zip
+      - name: Windows 프로그램 압축
+        if: runner.os == 'Windows'
+        run: python -m zipfile -c hossam-site-manager-windows-x64.zip "dist/Hossam Site Manager"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hsm-${{ runner.os }}
+          path: hossam-site-manager-*.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" artifacts/* --repo "$GITHUB_REPOSITORY" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

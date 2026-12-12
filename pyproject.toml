@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hossam-site-manager"
+description = "내 컴퓨터의 정적·Flask·Express 사이트를 띄우고 관리하는 프로그램 (PySide6)"
+requires-python = ">=3.11"
+dependencies = ["PySide6-Essentials>=6.6", "segno>=1.6", "truststore>=0.9"]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pyinstaller>=6.10"]
+
+[project.scripts]
+hsm = "hsm.cli:main"
+
+[tool.setuptools]
+packages = ["hsm"]
+
+[tool.setuptools.dynamic]
+version = { attr = "hsm.__version__" }
+
+[tool.setuptools.package-data]
+hsm = ["assets/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
