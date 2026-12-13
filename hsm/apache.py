@@ -271,7 +271,7 @@ def apply_sites(sites: list[dict]) -> None:
     if SITES_CONF.exists() and read(SITES_CONF) == text:
         return
     if sites and not php_module():
-        raise HsmError("Apache 에 PHP 가 연결되어 있지 않음. 「Apache」 화면의 「PHP 설정」에서 연결함")
+        raise HsmError("Apache 에 PHP 가 연결되어 있지 않음. 「Apache · PHP 설정」의 「PHP 설정」에서 연결함")
     for s in sites:
         log = DATA / "logs" / s["id"] / "app.log"
         if log.exists() and log.stat().st_size > 5 * 1024 * 1024:
@@ -284,7 +284,7 @@ def site_state(s: dict) -> tuple[str, str | None]:
         return "running", None
     try:
         if not running():
-            return "error", "Apache 가 꺼져 있음. 「Apache」 화면에서 시작함"
+            return "error", "Apache 가 꺼져 있음. 「Apache · PHP 설정」에서 시작함"
         if not php_module():
             return "error", "Apache 에 PHP 가 연결되어 있지 않음"
     except (HsmError, OSError) as e:

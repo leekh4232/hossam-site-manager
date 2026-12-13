@@ -595,7 +595,8 @@ class VhostCard(QFrame):
         state.setStyleSheet(f"color: {GREEN if on else GRAY}; font-weight: 600;")
         url = escape(v["url"])
         info = label("&nbsp;&nbsp;·&nbsp;&nbsp;".join(["Apache 가상 호스트", f'<a href="{url}">{url.rstrip("/")}</a>' if on else f"포트 {v['port']}",
-                                                      escape(v["root"] or "문서 폴더 없음"), *([] if v["managed"] else ["직접 만든 설정"])]), "muted", wrap=True)
+                                                      *([] if v["root"] else ["문서 폴더 없음"]), *([] if v["managed"] else ["직접 만든 설정"])]), "muted", wrap=True)
+        info.setToolTip(v["root"] or "")
         info.setTextFormat(Qt.TextFormat.RichText)
         info.setOpenExternalLinks(True)
         self.actions = [] if on else [button("Apache 시작", window.start_apache, "primary")]
