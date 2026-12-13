@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from html import escape
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QFontDatabase
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QLineEdit, QMessageBox, QPlainTextEdit, QScrollArea, QTabWidget,
                                QVBoxLayout, QWidget)
 
@@ -113,7 +113,7 @@ class VhostDialog(Form):
 class ApacheDialog(Form):
     def __init__(self, parent):
         super().__init__(parent)
-        self.setWindowTitle("Apache · PHP")
+        self.setWindowTitle("Apache · PHP 설정")
         self.resize(860, 640)
         self.data: dict = {}
         self.busy = False
@@ -183,7 +183,7 @@ class ApacheDialog(Form):
             w = self.tabs.widget(0)
             self.tabs.removeTab(0)
             w.deleteLater()
-        for title, make in (("가상 호스트", self._vhosts), ("서버 설정", self._server), ("모듈", self._modules), ("PHP 설정", self._php), ("PHP 확장", self._extensions)):
+        for title, make in (("서버 설정", self._server), ("모듈", self._modules), ("PHP 설정", self._php), ("PHP 확장", self._extensions)):
             self.form = QVBoxLayout()
             self.form.setContentsMargins(0, 12, 8, 8)
             self.form.setSpacing(10)
@@ -196,28 +196,6 @@ class ApacheDialog(Form):
     def _scroll(self) -> int:
         w = self.tabs.currentWidget()
         return w.verticalScrollBar().value() if w else 0
-
-    # ---- 가상 호스트
-
-    def _vhosts(self, d: dict) -> None:
-        self.form.addLayout(row(label("도메인마다 다른 폴더를 엽니다.", "muted"), button("가상 호스트 추가", lambda: self._edit(None), "primary"), stretch=1))
-        for v in d["vhosts"]:
-            card = QFrame(objectName="card")
-            g = QGridLayout(card)
-            g.setContentsMargins(18, 12, 18, 12)
-            g.setColumnStretch(0, 1)
-            g.addWidget(label(escape(v["name"] or "(이름 없음)"), "name"), 0, 0)
-            g.addLayout(row(button("열기", lambda v=v: QDesktopServices.openUrl(QUrl(v["url"]))), button("설정", lambda v=v: self._edit(v))), 0, 1, 2, 1)
-            parts = [v["url"].rstrip("/"), v["root"] or "문서 폴더 없음", *(["직접 만든 설정"] if not v["managed"] else [])]
-            g.addWidget(label("  ·  ".join(parts), "muted", wrap=True), 1, 0)
-            self.form.addWidget(card)
-        if not d["vhosts"]:
-            self.form.addWidget(label("가상 호스트가 없습니다.", "muted"))
-
-    def _edit(self, v: dict | None) -> None:
-        if VhostDialog(self, v).exec():
-            self.say()
-            self.load()
 
     # ---- 서버 설정, 모듈
 

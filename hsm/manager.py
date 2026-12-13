@@ -259,7 +259,7 @@ def _patched(s: dict, args: dict) -> dict:
 # 명령. 모두 키워드 인자를 받고 JSON 으로 바꿀 수 있는 값을 돌려줌
 
 def op_list() -> dict:
-    return {"version": __version__, "sites": [_view(s) for s in _sites]}
+    return {"version": __version__, "sites": [_view(s) for s in _sites], "apache": apache.listing()}
 
 
 def op_get(id) -> dict:

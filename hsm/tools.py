@@ -39,7 +39,7 @@ def _tool(name: str, description: str, props: dict, required: tuple = ("id",), r
 
 
 TOOLS = {t["name"]: t for t in (
-    _tool("list", "등록된 사이트와 상태(stopped, installing, starting, running, error), 주소, 문제 까닭을 봄", {}, (), True),
+    _tool("list", "등록된 사이트와 상태(stopped, installing, starting, running, error), 주소, 문제 까닭을 봄. apache 에는 Apache 의 가상 호스트가 나옴", {}, (), True),
     _tool("add", "사이트를 등록하고 켬. 사이트 폴더의 파일은 바꾸지 않음(express 는 그 폴더에 npm 설치를 함)",
           {**_ID, "kind": _text("사이트 종류", enum=["static", "flask", "express", "php"]), **_DIR, **_SETTINGS}, ("id", "kind", "dir")),
     _tool("update", "사이트 설정을 바꿈. 준 항목만 바뀜. 비밀번호 보호는 관리 창에서만 바꿈", {**_ID, **_DIR, **_SETTINGS}),

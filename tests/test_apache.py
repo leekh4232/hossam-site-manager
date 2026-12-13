@@ -82,6 +82,8 @@ def test_apache(e):
     v = e.hsm("vhost", "name=shop.localhost", f"root={e.root}/shop", f"port={WEB}")["vhosts"]
     assert [x["name"] for x in v] == ["shop.localhost"] and v[0]["managed"] and v[0]["htaccess"]
     assert fetch(f"http://127.0.0.1:{WEB}/", headers={"Host": "shop.localhost"})[1].startswith("shop128M")
+    listed = e.hsm("list")["apache"]
+    assert listed["running"] and listed["vhosts"] == v
     assert fetch(f"http://127.0.0.1:{WEB}/", headers={"Host": "other.test"}) == (200, "main")
     assert "같은 이름" in e.fails("vhost", "name=shop.localhost", f"root={e.root}/shop", f"port={WEB}")
     v = e.hsm("vhost", f"id={v[0]['id']}", "name=shop.localhost", f"root={e.root}/shop", f"port={VHOST}", "htaccess=false")["vhosts"]
@@ -108,6 +110,7 @@ def test_apache(e):
     e.hsm("start", "blog")
     until(lambda: fetch(f"http://127.0.0.1:{SITE}/")[0] == 200)
     e.hsm("apache_control", "action=stop")
+    assert not e.hsm("list")["apache"]["running"]
     assert "꺼져 있음" in e.site("blog")["message"]
     e.hsm("remove", "blog")
 

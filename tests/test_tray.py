@@ -207,10 +207,27 @@ def test_apache_window(window, monkeypatch):
     d = gui_apache.ApacheDialog(window)
     d.show_data({"found": True, "problem": None, "conf": "/c", "version": "2.4", "running": True, "settings": settings, "backup": "/b",
                  "modules": [{"name": "rewrite_module", "on": False}], "vhosts": [host], "php": php})
-    assert d.tabs.count() == 5
+    assert d.tabs.count() == 4
     asked.clear()
-    d.tabs.widget(2).findChild(gui.QCheckBox).click()
+    d.tabs.widget(1).findChild(gui.QCheckBox).click()
     assert asked.pop()() == ("apache_module", {"name": "rewrite_module", "on": True})
-    assert gui_apache.VhostDialog(d, host).values() == {"id": "1", "name": "a.test", "root": "/w", "port": 80, "aliases": [], "htaccess": True, "indexes": False}
+    assert gui_apache.VhostDialog(window, host).values() == {"id": "1", "name": "a.test", "root": "/w", "port": 80, "aliases": [], "htaccess": True, "indexes": False}
     d.show_data({"found": False, "problem": "없음"})
     assert d.tabs.isHidden()
+
+
+def test_vhosts_share_the_list(window, monkeypatch):
+    host = {"id": "1", "managed": True, "name": "shop.test", "port": 80, "root": "/w", "url": "http://shop.test/"}
+    asked = []
+    monkeypatch.setattr(window, "_request", lambda *a: asked.append(a))
+    window._show([site("web", "running")], {"running": False, "vhosts": [host]})
+    assert not window.add_host.isHidden()
+    card, = window.findChildren(gui.VhostCard)
+    card.actions[0].click()
+    assert asked == [("apache_control", {"action": "start"})]
+    window._show([site("web", "running")], {"running": True, "vhosts": [host]})
+    window._fill_menu()
+    subs = {a.text(): [b.text() for b in a.menu().actions()] for a in window.menu.actions() if a.menu()}
+    assert subs["shop.test · 실행 중"] == ["브라우저로 열기", *EDITORS] and len(subs) == 2
+    window._show([site("web", "running")])
+    assert window.add_host.isHidden()

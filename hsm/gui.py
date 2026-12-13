@@ -586,6 +586,29 @@ class SiteCard(QFrame):
                           2 + len(notes) + len(s["warnings"]), 0, 1, 2)
 
 
+class VhostCard(QFrame):
+    """Apache 의 가상 호스트. 사이트와 같은 모양으로 목록에 나옴"""
+
+    def __init__(self, window: Window, v: dict, on: bool):
+        super().__init__(objectName="card")
+        state = label("● 실행 중" if on else "● 중지됨")
+        state.setStyleSheet(f"color: {GREEN if on else GRAY}; font-weight: 600;")
+        url = escape(v["url"])
+        info = label("&nbsp;&nbsp;·&nbsp;&nbsp;".join(["Apache 가상 호스트", f'<a href="{url}">{url.rstrip("/")}</a>' if on else f"포트 {v['port']}",
+                                                      escape(v["root"] or "문서 폴더 없음"), *([] if v["managed"] else ["직접 만든 설정"])]), "muted", wrap=True)
+        info.setTextFormat(Qt.TextFormat.RichText)
+        info.setOpenExternalLinks(True)
+        self.actions = [] if on else [button("Apache 시작", window.start_apache, "primary")]
+        lay = QGridLayout(self)
+        lay.setContentsMargins(18, 14, 18, 14)
+        lay.setVerticalSpacing(6)
+        lay.setColumnStretch(0, 1)
+        lay.addLayout(row(label(escape(v["name"] or "(이름 없음)"), "name"), state, label(), stretch=2), 0, 0)
+        lay.addLayout(row(*self.actions, button("설정", lambda: window.vhost(v)), stretch=0), 0, 1)
+        lay.addWidget(info, 1, 0)
+        lay.addLayout(row(*(button(text, go) for text, go in window.vhost_editors(v)), stretch=0), 1, 1)
+
+
 def alert_icon(icon: QIcon) -> QIcon:
     """오른쪽 아래에 빨간 점을 찍은 아이콘"""
     pix = icon.pixmap(64, 64)
@@ -606,6 +629,7 @@ class Window(QMainWindow):
         self.setWindowTitle(TITLE)
         self.resize(860, 560)
         self.shown: list | None = None
+        self.hosts: dict | None = None  # Apache 의 상태와 가상 호스트. Apache 가 없으면 None
         self.errors: dict[str, str] = {}  # 문제 있는 사이트와 그 까닭
         self.loading = self.ready = self.starting = False
         self.lost = False  # 바로 앞 조회가 실패함
@@ -640,9 +664,11 @@ class Window(QMainWindow):
         lay = QVBoxLayout(body)
         lay.setContentsMargins(24, 18, 24, 16)
         lay.setSpacing(14)
-        self.apache = button("Apache · PHP", self._apache)
+        self.apache = button("Apache · PHP 설정", self._apache)
         self.apache.setEnabled(False)
-        lay.addLayout(row(label(TITLE, "brand"), self.apache, self.add, stretch=1))
+        self.add_host = button("가상 호스트 추가", lambda: self.vhost(None))
+        self.add_host.hide()
+        lay.addLayout(row(label(TITLE, "brand"), self.apache, self.add_host, self.add, stretch=1))
         notice = QHBoxLayout()
         notice.addWidget(self.note, 1)
         notice.addWidget(self.wake)
@@ -701,7 +727,16 @@ class Window(QMainWindow):
                 sub.addAction(text, go)
             if s["state"] == "error":
                 sub.addAction("Claude에게 맡기기", self.opener(lambda s=s: editor.open_claude(s["dir"], s["id"], editor.fix_args(s))))
-        if not self.shown and not self.down:
+        hosts = None if self.down else self.hosts
+        for v in hosts["vhosts"] if hosts else []:
+            sub = m.addMenu(f"{v['name'] or '(이름 없음)'} · {'실행 중' if hosts['running'] else '중지됨'}")
+            if hosts["running"]:
+                sub.addAction("브라우저로 열기", lambda v=v: QDesktopServices.openUrl(QUrl(v["url"])))
+            else:
+                sub.addAction("Apache 시작", self.start_apache)
+            for text, go in self.vhost_editors(v):
+                sub.addAction(text, go)
+        if not self.shown and not (hosts and hosts["vhosts"]) and not self.down:
             m.addAction("등록한 사이트 없음" if self.ready else "관리자를 켜는 중").setEnabled(False)
         m.addSeparator()
         auto = m.addAction("로그인할 때 자동 시작", lambda: self._autostart(not autostart.enabled()))
@@ -777,7 +812,7 @@ class Window(QMainWindow):
         # 창이 안 보이면 트레이 메뉴에 쓸 상태만 있으면 되므로 천천히 물음
         self.timer.setInterval(2000 if self.isVisible() and not self.isMinimized() else 5000)
         self.loading = True
-        in_background(lambda: client.post("list")["sites"], self._show, self._lost)
+        in_background(lambda: client.post("list"), lambda d: self._show(d["sites"], d.get("apache")), self._lost)
 
     def _lost(self, message: str) -> None:
         self.loading = False
@@ -790,7 +825,7 @@ class Window(QMainWindow):
         self.say(message)
         self.wake.show()
 
-    def _show(self, sites: list) -> None:
+    def _show(self, sites: list, hosts: dict | None = None) -> None:
         self.loading = False
         if self.lost:
             self.lost = self.down = False
@@ -798,16 +833,19 @@ class Window(QMainWindow):
             self.wake.hide()
             self._badge()
         self._alert(sites)
-        if sites == self.shown:
+        if sites == self.shown and hosts == self.hosts:
             return
-        self.shown = sites
+        self.shown, self.hosts = sites, hosts
+        self.add_host.setVisible(bool(hosts))
         while item := self.list.takeAt(0):
             if item.widget():
                 item.widget().hide()
                 item.widget().deleteLater()
         for s in sites:
             self.list.addWidget(SiteCard(self, s))
-        if not sites:
+        for v in hosts["vhosts"] if hosts else []:
+            self.list.addWidget(VhostCard(self, v, hosts["running"]))
+        if not sites and not (hosts and hosts["vhosts"]):
             empty = label("등록한 사이트가 없습니다.\n「사이트 추가」에서 폴더를 고르면 바로 열 수 있습니다.\n폴더를 이 창에 끌어다 놓아도 됩니다.", "muted")
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
             empty.setMinimumHeight(220)
@@ -844,6 +882,20 @@ class Window(QMainWindow):
         return [("VS Code로 열기", self.opener(lambda: editor.open_vscode(s["dir"]))),
                 ("Claude Code로 열기", self.opener(lambda: editor.open_claude(s["dir"], s["id"])))]
 
+    # ---- Apache 의 가상 호스트
+
+    def vhost_editors(self, v: dict) -> list[tuple]:
+        return self.editors({"id": v["id"], "dir": v["root"]}) if v["root"] else []
+
+    def vhost(self, v: dict | None) -> None:
+        from .gui_apache import VhostDialog
+        self.say()
+        if VhostDialog(self, v).exec():
+            self.refresh()
+
+    def start_apache(self) -> None:
+        self._request("apache_control", {"action": "start"})
+
     # ---- 폴더 끌어다 놓기
 
     def _dropped(self, event) -> str | None:
@@ -864,8 +916,11 @@ class Window(QMainWindow):
             QTimer.singleShot(0, lambda: self.edit(None, preset))
 
     def act(self, name: str, s: dict) -> None:
+        self._request(name, {"id": s["id"]})
+
+    def _request(self, name: str, args: dict) -> None:
         # 같은 단추를 거듭 누르지 못하게 하고, 끝나면 목록을 새로 그려 되살림
-        for card in self.findChildren(SiteCard):
+        for card in [*self.findChildren(SiteCard), *self.findChildren(VhostCard)]:
             for b in card.actions:
                 b.setEnabled(False)
 
@@ -876,7 +931,7 @@ class Window(QMainWindow):
             self.shown = None
             self.refresh()
 
-        in_background(lambda: client.post(name, {"id": s["id"]}), lambda _: done(""), done)
+        in_background(lambda: client.post(name, args), lambda _: done(""), done)
 
     def edit(self, s: dict | None, preset: dict | None = None) -> None:
         def show(site: dict | None) -> None:

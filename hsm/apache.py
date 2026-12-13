@@ -84,11 +84,14 @@ def _write(path: Path, text: str) -> None:
         f.write(text)
 
 
+def _includes() -> list[Path]:
+    """Apache 가 읽는 설정 파일 모두. 설정에 문제가 있어 알 수 없으면 빈 목록"""
+    out = _httpd("-t", "-D", "DUMP_INCLUDES")[1]
+    return list(dict.fromkeys(Path(m[1].strip()) for m in re.finditer(r"^\s*\((?:\*|\s*\d+)\)\s+(.+)$", out, re.M)))
+
+
 def files() -> list[Path]:
-    """Apache 가 읽는 설정 파일 모두"""
-    code, out = _httpd("-t", "-D", "DUMP_INCLUDES")
-    found = [Path(m[1].strip()) for m in re.finditer(r"^\s*\((?:\*|\s*\d+)\)\s+(.+)$", out, re.M)]
-    return list(dict.fromkeys(found)) or [conf_file()]
+    return _includes() or [conf_file()]
 
 
 def _pid_file() -> Path:
@@ -101,9 +104,9 @@ def _pid_file() -> Path:
     return root / "logs" / "httpd.pid"
 
 
-def running() -> bool:
+def running(pid_file: Path | None = None) -> bool:
     try:
-        return is_alive(int(_pid_file().read_text().strip()))
+        return is_alive(int((pid_file or _pid_file()).read_text().strip()))
     except (OSError, ValueError):
         return False
 
@@ -356,6 +359,26 @@ def vhosts(paths: list[Path]) -> list[dict]:
                     "key": (c.get("SSLCertificateKeyFile", n) or [None])[0] if ssl else None, **_access(c, n, root),
                     "url": f"{'https' if ssl else 'http'}://{name or 'localhost'}{'' if port == (443 if ssl else 80) else f':{port}'}/"})
     return out
+
+
+_seen: dict = {"at": 0.0, "stamp": None, "paths": [], "vhosts": [], "pid": None}
+
+
+def listing() -> dict | None:
+    """관리 창이 2초마다 묻는 가상 호스트 목록. Apache 가 없으면 None. 설정 파일이 바뀌거나 30초가 지났을 때만 다시 읽음"""
+    def stamp(paths: list[Path]) -> list:
+        return [(p, p.stat().st_mtime_ns) for p in paths if p.exists()]
+
+    try:
+        conf = conf_file()
+        if time.monotonic() - _seen["at"] > 30 or _seen["stamp"] != stamp(_seen["paths"]):
+            # 설정에 문제가 있는 동안에도 목록이 비지 않게 전에 알던 파일을 씀
+            paths = _includes() or _seen["paths"] or [conf, VHOSTS_CONF]
+            now = stamp(paths)  # 읽는 사이에 바뀌면 다음에 다시 읽게 먼저 적어 둠
+            _seen.update(paths=paths, vhosts=vhosts(paths), pid=_pid_file(), stamp=now, at=time.monotonic())
+        return {"running": running(_seen["pid"]), "vhosts": _seen["vhosts"]}
+    except (HsmError, OSError):
+        return None
 
 
 def _listens(texts: dict[Path, Conf]) -> set[int]:
