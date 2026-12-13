@@ -192,3 +192,25 @@ def test_drop_folder(window, monkeypatch, tmp_path):
     assert got == [(None, preset)] and os.path.samefile(preset["dir"], tmp_path / "shop")
     values = gui.EditDialog(window, None, preset)._values()
     assert {k: values[k] for k in preset} == preset
+
+
+def test_apache_window(window, monkeypatch):
+    from hsm import gui_apache
+    asked = []
+    monkeypatch.setattr(gui_apache, "in_background", lambda work, done, failed: asked.append(work))
+    monkeypatch.setattr(gui_apache.client, "post", lambda name, args=None: (name, args))
+    settings = {"listen": ["80"], "serverName": "a", "serverAdmin": "", "documentRoot": "/w", "directoryIndex": "index.php", "htaccess": True, "indexes": False}
+    host = {"id": "1", "file": "/c", "managed": True, "name": "a.test", "aliases": [], "port": 80, "root": "/w", "cert": None, "key": None,
+            "htaccess": True, "indexes": False, "url": "http://a.test/"}
+    php = {"found": True, "module": "/m", "modules": ["/m"], "version": "8.3", "ini": None, "writes": "/z", "settings": {k: d for k, (_, d, _) in gui_apache.SETTINGS.items()},
+           "extensions": [{"name": "redis", "on": True, "builtin": False, "file": "/r"}], "job": {"running": False, "name": "", "ok": None, "log": ""}}
+    d = gui_apache.ApacheDialog(window)
+    d.show_data({"found": True, "problem": None, "conf": "/c", "version": "2.4", "running": True, "settings": settings, "backup": "/b",
+                 "modules": [{"name": "rewrite_module", "on": False}], "vhosts": [host], "php": php})
+    assert d.tabs.count() == 5
+    asked.clear()
+    d.tabs.widget(2).findChild(gui.QCheckBox).click()
+    assert asked.pop()() == ("apache_module", {"name": "rewrite_module", "on": True})
+    assert gui_apache.VhostDialog(d, host).values() == {"id": "1", "name": "a.test", "root": "/w", "port": 80, "aliases": [], "htaccess": True, "indexes": False}
+    d.show_data({"found": False, "problem": "없음"})
+    assert d.tabs.isHidden()

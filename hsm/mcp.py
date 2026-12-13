@@ -23,7 +23,7 @@ def _answer(method: str, params: dict) -> dict | None:
     if method == "initialize":
         return {"protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
                 "serverInfo": {"name": "hossam-site-manager", "version": __version__},
-                "instructions": "이 컴퓨터에서 정적·Flask·Express 사이트를 띄우고 관리함. 먼저 list 로 상태를 보고, error 면 logs 로 까닭을 확인함"}
+                "instructions": "이 컴퓨터에서 정적·Flask·Express·PHP 사이트를 띄우고, 사용자가 설치한 Apache 의 설정과 가상 호스트, PHP 확장을 관리함. 먼저 list 로 상태를 보고, error 면 logs 로 까닭을 확인함"}
     if method == "ping":
         return {}
     if method == "tools/list":

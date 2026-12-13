@@ -43,3 +43,10 @@ def test_kind_and_entry(tmp_path, files, want):
 def test_name(tmp_path, folder, taken, want):
     (tmp_path / folder).mkdir()
     assert guess(str(tmp_path / folder), taken)["id"] == want
+
+
+def test_php(tmp_path):
+    (tmp_path / "public").mkdir()
+    (tmp_path / "public/index.php").touch()
+    s = guess(str(tmp_path), set())
+    assert (s["kind"], s["root"]) == ("php", "public")

@@ -62,7 +62,19 @@ def _site_command(name: str, args: list[str]) -> int:
         raise HsmError(f"필요한 항목: {', '.join(missing)}")
     r = call(name, parsed)
     print(r["text"] if name == "logs" else json.dumps(r, ensure_ascii=False, indent=2))
+    if name == "php_extension" and "job" in r:
+        return _follow_job()
     return 1 if r.get("state") == "error" else 0
+
+
+def _follow_job() -> int:
+    """확장 설치가 끝날 때까지 기다리며 나온 글을 보여 줌"""
+    import time
+    from .client import post
+    while (job := post("php_job"))["running"]:
+        time.sleep(1)
+    print(job["log"])
+    return 0 if job["ok"] else 1
 
 
 def _run(args: list[str]) -> int:

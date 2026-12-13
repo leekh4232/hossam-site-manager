@@ -25,7 +25,7 @@ TITLE = "Hossam Site Manager"
 GREEN, RED, ORANGE, GRAY = "#2aa35e", "#e5534b", "#d08a1c", "#8b93a1"
 STATES = {"running": ("실행 중", GREEN), "stopped": ("중지됨", GRAY), "starting": ("시작 중", ORANGE),
           "installing": ("패키지 설치 중", ORANGE), "error": ("문제 있음", RED)}
-KINDS = {"static": "정적(HTML)", "flask": "Flask", "express": "Express"}
+KINDS = {"static": "정적(HTML)", "flask": "Flask", "express": "Express", "php": "PHP"}
 
 
 # ---- 공통 도구
@@ -99,9 +99,66 @@ def colored(text: str, color: str) -> QLabel:
     return w
 
 
+class Form(QDialog):
+    """입력 칸을 만드는 도구를 가진 창"""
+
+    form: QVBoxLayout
+
+    def _text(self, value=None, hint: str = "") -> QLineEdit:
+        w = QLineEdit("" if value is None else str(value))
+        w.setPlaceholderText(hint)
+        return w
+
+    def _number(self, value=None, hint: str = "") -> QLineEdit:
+        w = self._text(value, hint)
+        w.setValidator(QIntValidator(1, 999999, w))
+        return w
+
+    def _field(self, title: str, w: QWidget, hint: str = "") -> QWidget:
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        lay.addWidget(label(title, "section"))
+        lay.addWidget(w)
+        if hint:
+            note = label(hint, "muted", wrap=True)
+            lay.addWidget(note)
+            box.note = note
+        w.setAccessibleName(title)
+        return box
+
+    def _pair(self, *fields: QWidget) -> QWidget:
+        box = QWidget()
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(14)
+        for f in fields:
+            lay.addWidget(f, 1, Qt.AlignmentFlag.AlignTop)
+        self.form.addWidget(box)
+        return box
+
+    def _picker(self, w: QLineEdit, folder: bool = False) -> QWidget:
+        def pick() -> None:
+            path = QFileDialog.getExistingDirectory(self, "폴더 선택", w.text()) if folder else QFileDialog.getOpenFileName(self, "파일 선택", w.text())[0]
+            if path:
+                w.setText(path)
+
+        box = QWidget()
+        lay = row(w, button("선택", pick))
+        lay.setContentsMargins(0, 0, 0, 0)
+        box.setLayout(lay)
+        return box
+
+    def _toggled(self, check: QCheckBox, widgets: list[QWidget]) -> None:
+        for w in widgets:
+            w.setVisible(check.isChecked())
+            check.toggled.connect(w.setVisible)
+
+
 # ---- 사이트 추가·설정
 
-class EditDialog(QDialog):
+class EditDialog(Form):
     def __init__(self, parent, site: dict | None, preset: dict | None = None):
         """preset: 새로 추가할 때 미리 채울 값"""
         super().__init__(parent)
@@ -198,69 +255,19 @@ class EditDialog(QDialog):
         self._sync()
         self.resize(620, 600)
 
-    def _text(self, value=None, hint: str = "") -> QLineEdit:
-        w = QLineEdit("" if value is None else str(value))
-        w.setPlaceholderText(hint)
-        return w
-
-    def _number(self, value=None, hint: str = "") -> QLineEdit:
-        w = self._text(value, hint)
-        w.setValidator(QIntValidator(1, 999999, w))
-        return w
-
-    def _field(self, title: str, w: QWidget, hint: str = "") -> QWidget:
-        box = QWidget()
-        lay = QVBoxLayout(box)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(4)
-        lay.addWidget(label(title, "section"))
-        lay.addWidget(w)
-        if hint:
-            note = label(hint, "muted", wrap=True)
-            lay.addWidget(note)
-            box.note = note
-        w.setAccessibleName(title)
-        return box
-
-    def _pair(self, *fields: QWidget) -> QWidget:
-        box = QWidget()
-        lay = QHBoxLayout(box)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(14)
-        for f in fields:
-            lay.addWidget(f, 1, Qt.AlignmentFlag.AlignTop)
-        self.form.addWidget(box)
-        return box
-
-    def _picker(self, w: QLineEdit, folder: bool = False) -> QWidget:
-        def pick() -> None:
-            path = QFileDialog.getExistingDirectory(self, "폴더 선택", w.text()) if folder else QFileDialog.getOpenFileName(self, "파일 선택", w.text())[0]
-            if path:
-                w.setText(path)
-
-        box = QWidget()
-        lay = row(w, button("선택", pick))
-        lay.setContentsMargins(0, 0, 0, 0)
-        box.setLayout(lay)
-        return box
-
-    def _toggled(self, check: QCheckBox, widgets: list[QWidget]) -> None:
-        for w in widgets:
-            w.setVisible(check.isChecked())
-            check.toggled.connect(w.setVisible)
-
     def _sync(self) -> None:
         kind, more = self.kind.currentData(), self.more.isChecked()
-        app = kind != "static"
+        app = kind in ("flask", "express")
         self.root_field.setVisible(not app)
         self.entry_field.setVisible(app)
         self.reload.setVisible(app)
         self.entry.setPlaceholderText("server.js" if kind == "express" else "wsgi:app")
         self.entry_field.note.setText("앱은 환경 변수 HOST 와 PORT 로 열어야 함" if kind == "express" else "모듈:속성 형식")
-        for w in self.app_fields:
-            w.setVisible(app and more)
+        data_dir, variables = self.app_fields
+        data_dir.setVisible(app and more)
+        variables.setVisible(kind != "static" and more)
         self.limits.setVisible(more)
-        self.concurrent_field.setVisible(app)
+        self.concurrent_field.setVisible(kind != "static")
 
     def _values(self) -> dict:
         def text(w: QLineEdit):
@@ -271,9 +278,12 @@ class EditDialog(QDialog):
 
         out = {"id": self.id.text().strip(), "dir": self.dir.text().strip(), "port": number(self.port), "lan": self.lan.isChecked(),
                "maxBodyMB": number(self.body), "auth": None, "tls": None, "ca": None}
-        if self.kind.currentData() == "static":
+        kind = self.kind.currentData()
+        if kind in ("static", "php"):
             out["root"] = text(self.root)
         else:
+            out |= {"entry": text(self.entry), "dataDir": text(self.data_dir), "reload": self.reload.isChecked()}
+        if kind != "static":
             new = {}
             for line in filter(str.strip, self.vars.toPlainText().splitlines()):
                 name, eq, value = line.partition("=")
@@ -281,8 +291,7 @@ class EditDialog(QDialog):
                     raise HsmError(f"환경 변수는 이름=값 형식: {line}")
                 new[name.strip()] = value.strip()
             old = self.site["vars"] if self.site else {}
-            out |= {"entry": text(self.entry), "dataDir": text(self.data_dir), "reload": self.reload.isChecked(), "maxConcurrent": number(self.concurrent),
-                    "vars": {**dict.fromkeys(old), **new}}
+            out |= {"maxConcurrent": number(self.concurrent), "vars": {**dict.fromkeys(old), **new}}
         if self.use_auth.isChecked():
             out["auth"] = {"user": self.user.text().strip(), "password": self.password.text()}
         if self.use_tls.isChecked():
@@ -323,7 +332,7 @@ class LogDialog(QDialog):
         self.resize(900, 560)
         self.kind = QComboBox()
         if site["kind"] != "static":
-            self.kind.addItem("앱 로그", "app")
+            self.kind.addItem("PHP 오류 기록" if site["kind"] == "php" else "앱 로그", "app")
         self.kind.addItem("접속 기록", "access")
         self.kind.currentIndexChanged.connect(self._switch)
         self.rows: list[str] | None = None  # 지금 보이는 기록. None 이면 새로 채움
@@ -631,7 +640,9 @@ class Window(QMainWindow):
         lay = QVBoxLayout(body)
         lay.setContentsMargins(24, 18, 24, 16)
         lay.setSpacing(14)
-        lay.addLayout(row(label(TITLE, "brand"), self.add, stretch=1))
+        self.apache = button("Apache · PHP", self._apache)
+        self.apache.setEnabled(False)
+        lay.addLayout(row(label(TITLE, "brand"), self.apache, self.add, stretch=1))
         notice = QHBoxLayout()
         notice.addWidget(self.note, 1)
         notice.addWidget(self.wake)
@@ -743,6 +754,7 @@ class Window(QMainWindow):
     def _started(self, _=None) -> None:
         self.ready = True
         self.add.setEnabled(True)
+        self.apache.setEnabled(True)
         self.refresh()
         self.timer.start()
         if self.isVisible():
@@ -876,6 +888,11 @@ class Window(QMainWindow):
             in_background(lambda: client.post("get", {"id": s["id"]}), show, self.say)
         else:
             show(None)
+
+    def _apache(self) -> None:
+        from .gui_apache import ApacheDialog
+        ApacheDialog(self).exec()
+        self.refresh()
 
     def share(self, s: dict) -> None:
         in_background(lambda: client.post("share", {"id": s["id"]}), lambda r: ShareDialog(self, s["id"], r).exec(), self.say)

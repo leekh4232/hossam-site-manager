@@ -72,7 +72,8 @@ def until(ok, seconds=20):
 @pytest.fixture(scope="module")
 def e(tmp_path_factory):
     e = Env(tmp_path_factory.mktemp("hsm").resolve())
-    e.put("data/config.json", json.dumps({"port": PORT}))
+    # httpd: 사용자의 Apache 를 건드리지 않게 막음
+    e.put("data/config.json", json.dumps({"port": PORT, "httpd": "/no/httpd", "httpdConf": str(e.root / "no.conf")}))
     e.put("web/public/index.html", "hello-static")
     e.put("web/public/.env", "SECRET=1")
     e.put("web/public/.git/config", "x")
@@ -246,7 +247,7 @@ def test_bad_values_keep_state(e):
     assert "상대 경로" in e.fails("update", "web", "root=../flask")
     assert "쓸 수 없는 이름" in e.fails("update", "fl", 'vars={"PORT":"1"}')
     assert "이름은" in e.fails("add", "../x", "kind=static", f"dir={e.root}/web")
-    assert "종류는" in e.fails("add", "xx", "kind=php", f"dir={e.root}/web")
+    assert "종류는" in e.fails("add", "xx", "kind=ruby", f"dir={e.root}/web")
     assert fetch(e.site("ex")["url"])[0] == 200
 
 
@@ -261,7 +262,7 @@ def test_mcp(e):
     r = [json.loads(line) for line in out.splitlines()]
     assert len(r) == len(asks)
     assert r[0]["result"]["serverInfo"]["name"] == "hossam-site-manager"
-    assert len(r[1]["result"]["tools"]) == 8
+    assert len(r[1]["result"]["tools"]) == 18
     assert json.loads(r[2]["result"]["content"][0]["text"])["state"] == "running"
     assert r[3]["result"]["isError"] and r[4]["result"]["isError"]
     assert r[5]["error"]["code"] == -32601

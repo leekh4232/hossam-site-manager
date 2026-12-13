@@ -57,6 +57,11 @@ QPlainTextEdit, QTextBrowser {{ background: {field}; border: 1px solid {border};
                                             border-radius: 10px; outline: 0; padding: 4px; }}
 
 QProgressBar {{ background: {raised}; border: none; border-radius: 3px; max-height: 6px; }}
+QTabWidget::pane {{ border: none; }}
+QTabBar::tab {{ background: transparent; color: {muted}; padding: 8px 14px; border-bottom: 2px solid transparent; }}
+QTabBar::tab:hover {{ color: {text}; }}
+QTabBar::tab:selected {{ color: {text}; border-bottom: 2px solid {accent}; }}
+
 QProgressBar::chunk {{ background: {accent}; border-radius: 3px; }}
 
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}

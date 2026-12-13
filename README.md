@@ -1,6 +1,6 @@
 # Hossam Site Manager
 
-내 컴퓨터에서 정적(HTML)·Flask·Express 사이트를 띄우고 관리하는 개인용 프로그램입니다. 창을 닫으면 앱은 트레이에 남고 사이트도 계속 열려 있습니다.
+내 컴퓨터에서 정적(HTML)·Flask·Express·PHP 사이트를 띄우고 관리하는 개인용 프로그램입니다. 직접 설치한 Apache의 설정과 가상 호스트, PHP 확장도 화면에서 다룹니다. 창을 닫으면 앱은 트레이에 남고 사이트도 계속 열려 있습니다.
 
 ## 설치
 
@@ -22,6 +22,7 @@
 
 - Flask 사이트: Python 3.11 이상
 - Express 사이트: Node 22 이상
+- PHP 사이트와 Apache 관리: 직접 설치한 Apache와 PHP. 맥에서는 `brew install httpd php`로 설치합니다.
 - 웹 서버 Caddy는 처음 실행할 때 자동으로 내려받습니다.
 
 ## 관리 창
@@ -35,6 +36,22 @@
 - **QR 코드**: 휴대폰으로 사이트를 여는 QR 코드를 보여 줍니다. HTTPS에 CA 인증서를 등록했으면 인증서를 내려받는 QR 코드도 함께 나옵니다. 설정에서 「다른 기기 접속」을 켜야 쓸 수 있습니다.
 - **로그인할 때 자동 시작**: 컴퓨터에 로그인하면 사이트가 저절로 열리고 앱이 트레이에 뜹니다. 이때 관리 창은 열리지 않습니다.
 - **모두 끄고 닫기**: 관리자와 모든 사이트를 끕니다.
+
+## Apache와 PHP
+
+관리 창의 「Apache · PHP」를 누르면 열립니다. 설정 파일을 직접 편집하지 않아도 됩니다.
+
+- **가상 호스트**: 도메인마다 문서 폴더, 포트, HTTPS, `.htaccess` 사용을 정합니다. 직접 만들어 둔 가상 호스트도 목록에 나오고, 화면에서 바꾼 항목만 고칩니다. 이 컴퓨터가 모르는 도메인이면 hosts 파일에 더할지 묻습니다(맥). `이름.localhost`는 바로 열립니다.
+- **서버 설정**: 여는 포트, 서버 이름, 기본 문서 폴더, 첫 페이지 파일을 바꿉니다.
+- **모듈**: 체크로 켜고 끕니다.
+- **PHP 설정**: 메모리, 올릴 파일 크기, 시간대 등을 바꿉니다. 원래 `php.ini`는 그대로 두고 추가 설정 폴더의 `zz-hsm.ini`에 적습니다. 이 폴더를 함께 쓰는 터미널의 `php`에도 적용됩니다.
+- **PHP 확장**: 이름을 적으면 PECL로 설치하고 켭니다. 몇 분 걸릴 수 있습니다. 확장에 따라 라이브러리를 먼저 설치해야 합니다(예: imagick은 `brew install imagemagick`). 윈도우에서는 설치는 안 되고 켜고 끄기만 됩니다.
+
+저장할 때마다 원래 파일을 보관하고 Apache의 문법 검사를 거칩니다. 검사에 걸리거나 Apache가 꺼지면 원래대로 되돌립니다. 보관한 파일은 데이터 폴더의 `apache/backup`에 최근 20번까지 있습니다.
+
+가상 호스트나 PHP 사이트를 처음 추가하면 `httpd.conf` 끝에 데이터 폴더의 설정을 읽는 `IncludeOptional` 한 줄이 들어갑니다.
+
+Apache는 Homebrew 위치에서 찾습니다. 다른 곳에 설치했으면 `config.json`의 `httpd`와 `httpdConf`에 실행 파일과 설정 파일의 절대 경로를 적습니다. 맥에 들어 있는 Apache(`/usr/sbin/httpd`)는 관리자 권한이 필요해 다루지 않습니다.
 
 ## 트레이 아이콘
 
@@ -53,7 +70,7 @@
 
 ## AI 연결
 
-Claude Code와 Codex가 사이트를 추가·수정·시작·중지·삭제하고 로그를 볼 수 있습니다. 비밀번호 보호는 관리 창에서만 바꿉니다.
+Claude Code와 Codex가 사이트를 추가·수정·시작·중지·삭제하고 로그를 볼 수 있습니다. Apache 설정과 가상 호스트, PHP 설정과 확장도 바꿀 수 있습니다. 비밀번호 보호는 관리 창에서만 바꿉니다.
 
 ```bash
 claude mcp add --scope user hsm -- "/Applications/Hossam Site Manager.app/Contents/MacOS/hsm" mcp
@@ -76,6 +93,8 @@ codex mcp add hsm -- "/Applications/Hossam Site Manager.app/Contents/MacOS/hsm" 
 - 파일을 저장할 폴더는 `DATA_DIR`, 비밀 파일을 둘 폴더는 `SECRETS_DIR`로 받습니다.
 - Express는 사이트 폴더에서 `npm ci`를 실행하므로 그 폴더의 `node_modules`가 새로 설치됩니다.
 - 자동 재시작은 `.py`, `.js`, `.mjs`, `.cjs`, `.ts`, HTML과 템플릿 파일, `requirements.txt`, `package.json`, `.env`만 봅니다. 앱이 이런 파일을 스스로 만든다면 `DATA_DIR` 폴더에 저장해야 거듭 다시 시작하지 않습니다.
+
+PHP 사이트는 직접 설치한 Apache가 이 컴퓨터 안에서만 여는 포트로 실행하고, 앞에서 Caddy가 받아 넘깁니다. 코드를 바꾸면 재시작 없이 반영됩니다. 환경 변수는 `$_SERVER`로 읽습니다.
 
 ## 데이터 폴더
 

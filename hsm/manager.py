@@ -11,9 +11,9 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, caddy, runtime, watch
+from . import __version__, apache, caddy, php, runtime, watch
 from .proc import Proc, cleanup_orphans
-from .sites import EDITABLE, check_site, is_static, outer_ports, ports_of
+from .sites import EDITABLE, check_site, has_app, is_static, outer_ports, ports_of
 from .tls import check_tls, read_ca
 from .util import DATA, WIN, HsmError, append_log, config, is_port_free, lan_host, read_json, write_json
 
@@ -87,8 +87,8 @@ def _check_new(s: dict) -> None:
         raise HsmError(why)
 
 
-def _apply(sites: list[dict]) -> None:
-    """열 수 있는 사이트만 골라 Caddy 에 넘김. 한 사이트의 문제로 나머지가 멈추지 않게 함"""
+def _apply(sites: list[dict], strict: bool = True) -> None:
+    """열 수 있는 사이트만 골라 Caddy 와 Apache 에 넘김. 한 사이트의 문제로 나머지가 멈추지 않게 함. strict 면 Apache 의 문제를 오류로 올림"""
     global _served, _problems
     good, bad = [], {}
     for s in sites:
@@ -103,6 +103,11 @@ def _apply(sites: list[dict]) -> None:
             bad[s["id"]] = why
         else:
             good.append(s)
+    try:
+        apache.apply_sites([s for s in good if s["kind"] == "php"])
+    except (HsmError, OSError):
+        if strict:
+            raise
     if _caddy_ready:
         caddy.apply(good)
         _served = {p for s in good for p in outer_ports(s)}
@@ -134,7 +139,7 @@ def _responds(port: int) -> bool:
 
 
 def _start_app(s: dict) -> None:
-    if is_static(s):
+    if not has_app(s):
         return
     app = _apps.setdefault(s["id"], App(s["id"]))
     with app.lock:
@@ -191,7 +196,7 @@ def _view(s: dict) -> dict:
     if s["stopped"]:
         state = "stopped"
     else:
-        state, message = ("running", None) if is_static(s) else (app.state, app.message) if app else ("starting", None)
+        state, message = ("running", None) if is_static(s) else apache.site_state(s) if s["kind"] == "php" else (app.state, app.message) if app else ("starting", None)
         if app and app.proc.state == "crashed":
             state, message = "error", "앱이 5분 안에 5번 종료돼 멈춤. 로그를 확인"
         elif app and app.proc.state == "backoff":
@@ -242,9 +247,11 @@ def _patched(s: dict, args: dict) -> dict:
         else:
             out[k] = v
     defaults = {"lan": False, "maxBodyMB": 5}
-    if is_static(s):
+    if not has_app(s):
         defaults["root"] = "public" if Path(str(out.get("dir")), "public").is_dir() else "."
-    else:
+    if s["kind"] == "php":
+        defaults["maxConcurrent"] = 50
+    if has_app(s):
         defaults |= {"entry": "wsgi:app" if s["kind"] == "flask" else "server.js", "reload": False, "maxConcurrent": 50}
     return {**defaults, **out}
 
@@ -264,8 +271,8 @@ def op_get(id) -> dict:
 def op_add(id, kind, dir, **rest) -> dict:
     if any(s["id"] == id for s in _sites):
         raise HsmError(f"이미 있는 이름: {id}")
-    if kind not in ("static", "flask", "express"):
-        raise HsmError("종류는 static, flask, express 중 하나")
+    if kind not in ("static", "flask", "express", "php"):
+        raise HsmError("종류는 static, flask, express, php 중 하나")
     s = _patched({"id": id, "kind": kind, "stopped": False}, {"dir": dir, **rest})
     s.setdefault("port", None)
     if s["port"] is None:
@@ -283,7 +290,7 @@ def op_update(id, **changes) -> dict:
     s = _patched(old, changes)
     _check_new(s)
     _replace(s)
-    if not is_static(s) and not s["stopped"] and any(s.get(k) != old.get(k) for k in ("dir", "entry", "dataDir", "vars")):
+    if has_app(s) and not s["stopped"] and any(s.get(k) != old.get(k) for k in ("dir", "entry", "dataDir", "vars")):
         _stop_app(id)
         _start_app(s)
     return _view(s)
@@ -321,6 +328,8 @@ def op_restart(id) -> dict:
     _check_new(s)
     _stop_app(id)
     _replace(s)
+    if s["kind"] == "php":
+        apache.reload()
     _start_app(s)
     return _view(s)
 
@@ -358,7 +367,8 @@ def op_share(id) -> dict:
 
 
 OPS = {name[3:]: fn for name, fn in list(globals().items()) if name.startswith("op_")}
-_READ_ONLY = {"list", "get", "logs", "share"}
+OPS |= {name[3:]: fn for m in (apache, php) for name, fn in vars(m).items() if name.startswith("op_")}
+_READ_ONLY = {"list", "get", "logs", "share", "apache", "php_job"}
 
 
 def call(name: str, args: dict):
@@ -385,7 +395,7 @@ def _caddy_started(_pid: int) -> None:
         try:
             caddy.wait_ready()
             _caddy_ready = True
-            _apply(_sites)
+            _apply(_sites, strict=False)
             _caddy_error = None
         except (HsmError, OSError) as e:
             _caddy_error = str(e)
@@ -400,7 +410,7 @@ def _watch_code() -> None:
         began = time.monotonic()
         now = {}
         for s in _sites:
-            if is_static(s) or s["stopped"] or not s.get("reload"):
+            if not has_app(s) or s["stopped"] or not s.get("reload"):
                 continue
             key = (s["id"], s["dir"], s.get("dataDir"))
             files = now[key] = watch.snapshot(s["dir"], s.get("dataDir"))

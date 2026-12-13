@@ -62,6 +62,8 @@ def guess(path: str, taken: set[str]) -> dict:
     entry = _flask_entry(folder)
     if entry or re.search(r"^\s*flask\b(?!-)", _text(folder / "requirements.txt"), re.I | re.M):
         return {**out, "kind": "flask", "entry": entry}
+    if any((folder / n).exists() for n in ("index.php", "public/index.php", "composer.json")) or next(folder.glob("*.php"), None):
+        return {**out, "kind": "php", "root": "public" if (folder / "public/index.php").is_file() else "."}
     out["kind"] = "static"
     if (folder / "index.html").is_file() and not (folder / "public" / "index.html").is_file():
         out["root"] = "."
