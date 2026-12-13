@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hossam Site Manager</title>
+<meta name="description" content="정적 HTML, Flask, Express, PHP 사이트를 띄우고 Apache 설정까지 화면에서 관리하는 무료 데스크톱 앱입니다.">
+<meta name="theme-color" content="#080d17">
+<link rel="canonical" href="https://hsm.hossam.kr/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://hsm.hossam.kr/">
+<meta property="og:title" content="Hossam Site Manager">
+<meta property="og:description" content="정적 HTML, Flask, Express, PHP 사이트를 띄우고 Apache 설정까지 화면에서 관리하는 무료 데스크톱 앱입니다.">
+<meta property="og:image" content="https://hsm.hossam.kr/img/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/icon.png">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400&display=swap">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="container nav">
+  <a class="nav__brand" href="/"><img src="img/icon.png" width="256" height="256" alt="">Hossam Site Manager</a>
+  <nav class="nav__links" aria-label="주요 메뉴"><a href="#apache">Apache와 PHP</a><a href="#fix">문제 해결</a><a href="#ai">AI 연결</a><a href="#install">설치</a></nav>
+</header>
+<main>
+<section class="hero">
+  <div class="container hero__grid">
+    <div class="hero__text">
+      <h1>내 컴퓨터의 사이트를 한 창에서</h1>
+      <p class="lead">HTML, Flask, Express, PHP 사이트를 띄우고 Apache까지 관리합니다.</p>
+      <div class="actions"><a class="btn btn--primary" href="https://github.com/leekh4232/hossam-site-manager/releases/latest/download/hossam-site-manager-macos-arm64.zip">맥용 내려받기</a><a class="btn" href="#install">설치 방법</a></div>
+    </div>
+    <img class="shot" src="img/main-dark.webp" width="1840" height="1464" alt="다섯 사이트의 상태와 주소, 시작과 중지 버튼이 보이는 관리 창" fetchpriority=high>
+  </div>
+</section>
+
+<section>
+  <div class="container pair">
+    <img class="shot" src="img/add.webp" width="1240" height="1144" alt="폴더를 놓은 뒤 이름과 종류, 진입점이 채워진 사이트 추가 창" loading=lazy>
+    <div class="text">
+      <h2>폴더를 끌어다 놓으면 준비가 끝납니다</h2>
+      <p>폴더를 보고 종류와 이름, 진입점을 미리 채웁니다. 빈 포트도 알아서 찾습니다.</p>
+      <ul class="kinds">
+        <li><b>HTML</b>폴더를 그대로 엽니다.</li>
+        <li><b>Flask</b>가상 환경을 만들고 패키지를 설치합니다.</li>
+        <li><b>Express</b>npm 패키지를 설치하고 실행합니다.</li>
+        <li><b>PHP</b>설치해 둔 Apache로 엽니다.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="bench" id="apache">
+  <div class="container">
+    <div class="bench__head"><h2>Apache 설정, 이제 텍스트 파일을 열지 마세요</h2><p class="lead">설치해 둔 Apache와 PHP를 찾아 화면으로 보여 줍니다.</p></div>
+    <div data-switch>
+      <div class="tabs" role="tablist" aria-label="Apache와 PHP 화면"><button role="tab" id="t-vhost" aria-controls="p-vhost" aria-selected="true">가상 호스트</button><button role="tab" id="t-server" aria-controls="p-server" aria-selected="false" tabindex=-1>서버 설정</button><button role="tab" id="t-mod" aria-controls="p-mod" aria-selected="false" tabindex=-1>모듈</button><button role="tab" id="t-php" aria-controls="p-php" aria-selected="false" tabindex=-1>PHP 설정</button><button role="tab" id="t-ext" aria-controls="p-ext" aria-selected="false" tabindex=-1>PHP 확장</button></div>
+      <div class="panel" role="tabpanel" id="p-vhost" aria-labelledby="t-vhost">
+        <img class="shot" src="img/vhosts.webp" width="1840" height="1344" alt="shop.localhost, wiki.localhost, admin.localhost 가상 호스트 목록" loading=lazy>
+        <div class="text"><h3>도메인마다 다른 폴더를 엽니다.</h3><p>문서 폴더, 포트, HTTPS, <code>.htaccess</code> 사용을 칸에 적고 저장합니다. 직접 만들어 둔 가상 호스트도 목록에 나옵니다.</p></div>
+      </div>
+      <div class="panel" role="tabpanel" id="p-server" aria-labelledby="t-server">
+        <img class="shot" src="img/server.webp" width="1840" height="1344" alt="서버 이름, 여는 포트, 기본 문서 폴더를 바꾸는 화면" loading=lazy>
+        <div class="text"><h3><code>httpd.conf</code>를 열지 않습니다.</h3><p>여는 포트와 기본 문서 폴더, 첫 페이지 파일을 화면에서 바꿉니다.</p></div>
+      </div>
+      <div class="panel" role="tabpanel" id="p-mod" aria-labelledby="t-mod">
+        <img class="shot" src="img/modules.webp" width="1840" height="1344" alt="Apache 모듈을 체크로 켜고 끄는 목록" loading=lazy>
+        <div class="text"><h3>체크로 켜고 끕니다.</h3><p>이름으로 찾아 체크하면 바로 적용됩니다.</p></div>
+      </div>
+      <div class="panel" role="tabpanel" id="p-php" aria-labelledby="t-php">
+        <img class="shot" src="img/php.webp" width="1840" height="1344" alt="메모리 한도와 올릴 파일 크기 등 PHP 설정 화면" loading=lazy>
+        <div class="text"><h3>자주 바꾸는 값만 모았습니다.</h3><p>메모리와 올릴 파일 크기, 시간대를 바꿉니다. 원래 <code>php.ini</code>는 그대로 둡니다.</p></div>
+      </div>
+      <div class="panel" role="tabpanel" id="p-ext" aria-labelledby="t-ext">
+        <img class="shot" src="img/ext.webp" width="1840" height="1344" alt="redis와 xdebug 확장을 설치한 화면" loading=lazy>
+        <div class="text"><h3>이름만 적으면 설치합니다.</h3><p>redis나 xdebug를 PECL로 받아 설치하고 켭니다. 맥에서 쓸 수 있습니다.</p></div>
+      </div>
+    </div>
+    <p class="keep">저장할 때마다 원래 파일을 보관하고 Apache로 검사합니다. 문제가 있으면 바꾸기 전으로 되돌립니다.</p>
+  </div>
+</section>
+
+<section id="fix">
+  <div class="container fix">
+    <div class="text"><h2>멈춘 사이트를 먼저 알려 줍니다</h2><p>어느 사이트가 왜 멈췄는지 카드에 나옵니다. 「Claude에게 맡기기」를 누르면 Claude Code가 로그를 읽고 원인을 찾습니다.</p></div>
+    <figure><img class="shot" src="img/error.webp" width="1840" height="1464" alt="chat 사이트에 문제 있음 표시와 Claude에게 맡기기 버튼이 나온 관리 창" loading=lazy></figure>
+    <figure><img class="shot" src="img/log-error.webp" width="1840" height="984" alt="Cannot find module을 찾아 강조한 로그 창" loading=lazy></figure>
+    <aside><img src="img/icon-alert.png" width="256" height="256" alt="빨간 점이 붙은 트레이 아이콘" loading="lazy"><h3>창을 닫아도 지켜봅니다</h3><p>앱은 트레이에 남습니다. 문제가 생기면 아이콘에 빨간 점이 붙고 알림이 뜹니다.</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="container pair pair--flip">
+    <div class="text"><h2>휴대폰으로 찍어 바로 확인합니다</h2><p>같은 네트워크의 휴대폰에서 QR 코드를 찍으면 사이트가 열립니다. HTTPS 인증서를 등록했다면 휴대폰에 설치할 인증서도 QR 코드로 받습니다.</p></div>
+    <img class="shot" src="img/share.webp" width="1184" height="856" alt="CA 인증서 설치와 사이트 열기 QR 코드 두 개" loading=lazy>
+  </div>
+</section>
+
+<section>
+  <div class="container pair">
+    <img class="shot" src="img/edit.webp" width="1240" height="1024" alt="저장하면 자동 재시작을 켠 shop-api 설정 창" loading=lazy>
+    <div class="text"><h2>저장하면 다시 시작합니다</h2><p>코드 파일을 저장하면 1~2초 뒤 Flask와 Express 사이트를 다시 띄웁니다. 비밀번호 보호와 HTTPS도 같은 창에서 켭니다.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="container">
+    <h2>시스템 화면 모드를 따라갑니다</h2>
+    <div class="compare" data-compare>
+      <div><img class="shot" src="img/main-dark.webp" width="1840" height="1464" alt="어두운 모드의 관리 창" loading=lazy><div class="over"><img class="shot" src="img/main-light.webp" width="1840" height="1464" alt="밝은 모드의 관리 창" loading=lazy></div></div>
+      <input type="range" min="0" max="100" value="50" aria-label="어두운 화면과 밝은 화면의 경계">
+    </div>
+  </div>
+</section>
+
+<section class="bench" id="ai">
+  <div class="container pair">
+    <div class="text"><h2>말로 시켜도 됩니다</h2><p>Claude Code와 Codex에 연결하면 AI가 사이트와 Apache를 대신 다룹니다. 맥에서는 터미널에 이 명령을 한 번 실행합니다.</p>
+      <div class="cmd"><pre tabindex="0" aria-label="연결 명령"><code id="cmd">claude mcp add --scope user hsm -- "/Applications/Hossam Site Manager.app/Contents/MacOS/hsm" mcp</code></pre><button class="btn" type="button" data-copy="cmd">복사</button></div>
+    </div>
+    <ul class="ask"><li>이 폴더를 PHP 사이트로 등록해 줘</li><li>shop.localhost 가상 호스트를 만들어 줘</li><li>chat이 왜 멈췄는지 로그를 봐 줘</li><li>redis 확장을 설치해 줘</li></ul>
+  </div>
+</section>
+
+<section class="install" id="install">
+  <div class="container">
+    <h2>무료로 내려받기</h2>
+    <div class="install__grid">
+      <div><h3>맥</h3><ul><li>Apple 칩(M1 이후) 맥에서 실행됩니다.</li><li>압축을 풀어 응용 프로그램 폴더로 옮깁니다.</li><li>맥이 막으면 시스템 설정의 「개인정보 보호 및 보안」에서 「그래도 열기」를 누릅니다.</li></ul><a class="btn" href="https://github.com/leekh4232/hossam-site-manager/releases/latest/download/hossam-site-manager-macos-arm64.zip">맥용 파일</a></div>
+      <div><h3>윈도우</h3><ul><li>압축을 풀고 <code>Hossam Site Manager.exe</code>를 실행합니다.</li><li>SmartScreen 창이 뜨면 「추가 정보」, 「실행」을 차례로 누릅니다.</li><li>아직 윈도우에서 시험하지 않았습니다.</li></ul><a class="btn" href="https://github.com/leekh4232/hossam-site-manager/releases/latest/download/hossam-site-manager-windows-x64.zip">윈도우용 파일</a></div>
+      <div><h3>사이트에 따라 필요한 것</h3><ul><li>Flask: Python 3.11 이상</li><li>Express: Node 22 이상</li><li>PHP와 가상 호스트: 직접 설치한 Apache와 PHP. 맥에서는 <code>brew install httpd php</code>로 설치합니다.</li></ul></div>
+    </div>
+  </div>
+</section>
+</main>
+<footer><div class="container foot"><span>Hossam Site Manager</span><div><a href="https://github.com/leekh4232/hossam-site-manager">GitHub</a><a href="https://github.com/leekh4232/hossam-site-manager/releases">바뀐 내용</a><a href="https://github.com/leekh4232/hossam-site-manager/issues">문제 알리기</a></div></div></footer>
+<script>
+const list = document.querySelector('[role=tablist]'), tabs = [...list.children];
+const pick = (t) => tabs.forEach((x) => { const on = x === t; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; document.getElementById(x.getAttribute('aria-controls')).hidden = !on; });
+pick(tabs[0]);
+list.addEventListener('click', (e) => { const t = e.target.closest('button'); if (t) pick(t); });
+list.addEventListener('keydown', (e) => { const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!step) return; const t = tabs[(tabs.indexOf(document.activeElement) + step + tabs.length) % tabs.length]; pick(t); t.focus(); });
+const cmp = document.querySelector('[data-compare]');
+cmp.querySelector('input').addEventListener('input', (e) => cmp.style.setProperty('--cut', e.target.value + '%'));
+document.querySelector('[data-copy]').addEventListener('click', async (e) => { const b = e.currentTarget; try { await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent); b.textContent = '복사했습니다'; } catch { b.textContent = '직접 복사해 주세요'; } setTimeout(() => { b.textContent = '복사'; }, 2000); });
+</script>
+</body>
+</html>
