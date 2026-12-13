@@ -20,6 +20,7 @@ _SETTINGS = {
     "dataDir": {"type": ["string", "null"], "description": "앱이 파일을 저장할 dir 안의 폴더. 환경 변수 DATA_DIR 로 넘김. null 이면 지움"},
     "vars": {"type": "object", "additionalProperties": {"type": ["string", "null"]},
              "description": "앱에 넘길 환경 변수. 준 이름만 바뀌고 null 은 그 이름을 지움. 비밀 값은 넣지 않음"},
+    "reload": {"type": "boolean", "description": "flask·express 전용. true 면 코드 파일을 저장할 때마다 앱을 다시 시작함. 기본 false"},
     "maxBodyMB": _int("요청 본문 크기 제한(MB). 기본 5"),
     "maxConcurrent": _int("flask·express 전용. 동시 요청 제한. 기본 50"),
     "tls": {"type": ["object", "null"], "properties": {"cert": {"type": "string"}, "key": {"type": "string"}}, "required": ["cert", "key"],

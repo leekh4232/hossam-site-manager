@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, caddy, runtime
+from . import __version__, caddy, runtime, watch
 from .proc import Proc, cleanup_orphans
 from .sites import EDITABLE, check_site, is_static, outer_ports, ports_of
 from .tls import check_tls, read_ca
@@ -245,7 +245,7 @@ def _patched(s: dict, args: dict) -> dict:
     if is_static(s):
         defaults["root"] = "public" if Path(str(out.get("dir")), "public").is_dir() else "."
     else:
-        defaults |= {"entry": "wsgi:app" if s["kind"] == "flask" else "server.js", "maxConcurrent": 50}
+        defaults |= {"entry": "wsgi:app" if s["kind"] == "flask" else "server.js", "reload": False, "maxConcurrent": 50}
     return {**defaults, **out}
 
 
@@ -392,6 +392,37 @@ def _caddy_started(_pid: int) -> None:
             _caddy.log(f"[hsm] {e}")
 
 
+def _watch_code() -> None:
+    """reload 를 켠 사이트의 코드가 바뀌면 다시 시작함. 저장이 이어지는 동안은 기다려 한 번만 다시 시작함"""
+    known: dict[tuple, dict] = {}  # 지금 떠 있는 코드
+    last: dict[tuple, dict] = {}  # 바로 앞에 훑은 결과
+    while True:
+        began = time.monotonic()
+        now = {}
+        for s in _sites:
+            if is_static(s) or s["stopped"] or not s.get("reload"):
+                continue
+            key = (s["id"], s["dir"], s.get("dataDir"))
+            files = now[key] = watch.snapshot(s["dir"], s.get("dataDir"))
+            old = known.setdefault(key, files)
+            app = _apps.get(s["id"])
+            # 설치 도중에 다시 시작하면 같은 폴더에 두 번 설치하게 되므로 끝난 뒤에 함
+            if files == old or files != last.get(key) or not app or app.state == "installing":
+                continue
+            with _lock:
+                if s not in _sites:  # 훑는 사이 설정이 바뀌거나 꺼짐
+                    continue
+                changed = sorted(n for n in files.keys() | old.keys() if files.get(n) != old.get(n))
+                app.proc.log(f"[hsm] 코드가 바뀌어 다시 시작함: {', '.join(changed[:5])}{' 등' if len(changed) > 5 else ''}")
+                _stop_app(s["id"])
+                _start_app(s)
+            known[key] = files
+        known = {k: v for k, v in known.items() if k in now}
+        last = now
+        # 폴더가 커서 오래 걸리면 그만큼 드물게 훑음
+        time.sleep(max(1.0, (time.monotonic() - began) * 10))
+
+
 def start() -> None:
     """관리자를 켤 때 한 번 부름. Caddy 를 내려받을 때까지 돌아오지 않을 수 있어 별도 스레드에서 부름"""
     global _sites, _caddy_error
@@ -401,6 +432,7 @@ def start() -> None:
         for s in _sites:
             if not s["stopped"]:
                 _start_app(s)
+    threading.Thread(target=_watch_code, daemon=True).start()
     while True:
         try:
             caddy.ensure()

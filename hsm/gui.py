@@ -9,13 +9,14 @@ import time
 from html import escape
 
 from PySide6.QtCore import QLibraryInfo, QObject, QRunnable, Qt, QThreadPool, QTimer, QTranslator, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QFontDatabase, QIcon, QImage, QIntValidator, QPixmap
+from PySide6.QtGui import (QColor, QDesktopServices, QFontDatabase, QIcon, QImage, QIntValidator, QKeySequence, QPainter, QPalette, QPixmap,
+                           QShortcut, QTextCursor, QTextDocument)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
                                QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget)
 
-from . import __version__, autostart, client, theme, update
+from . import __version__, autostart, client, editor, theme, update
 from .util import ASSETS, DATA, FROZEN, HsmError
 
 TITLE = "Hossam Site Manager"
@@ -129,6 +130,9 @@ class EditDialog(QDialog):
         self.lan = QCheckBox("다른 기기 접속(같은 네트워크의 휴대폰과 컴퓨터에서도 열림)")
         self.lan.setChecked(bool(s.get("lan")))
         self.form.addWidget(self.lan)
+        self.reload = QCheckBox("저장하면 자동 재시작(코드 파일을 저장할 때마다 다시 시작함)")
+        self.reload.setChecked(bool(s.get("reload")))
+        self.form.addWidget(self.reload)
 
         self.use_auth = QCheckBox("비밀번호 보호")
         self.use_auth.setChecked(bool(s.get("authUser")))
@@ -248,6 +252,7 @@ class EditDialog(QDialog):
         app = kind != "static"
         self.root_field.setVisible(not app)
         self.entry_field.setVisible(app)
+        self.reload.setVisible(app)
         self.entry.setPlaceholderText("server.js" if kind == "express" else "wsgi:app")
         self.entry_field.note.setText("앱은 환경 변수 HOST 와 PORT 로 열어야 함" if kind == "express" else "모듈:속성 형식")
         for w in self.app_fields:
@@ -274,7 +279,7 @@ class EditDialog(QDialog):
                     raise HsmError(f"환경 변수는 이름=값 형식: {line}")
                 new[name.strip()] = value.strip()
             old = self.site["vars"] if self.site else {}
-            out |= {"entry": text(self.entry), "dataDir": text(self.data_dir), "maxConcurrent": number(self.concurrent),
+            out |= {"entry": text(self.entry), "dataDir": text(self.data_dir), "reload": self.reload.isChecked(), "maxConcurrent": number(self.concurrent),
                     "vars": {**dict.fromkeys(old), **new}}
         if self.use_auth.isChecked():
             out["auth"] = {"user": self.user.text().strip(), "password": self.password.text()}
@@ -318,22 +323,86 @@ class LogDialog(QDialog):
         if site["kind"] != "static":
             self.kind.addItem("앱 로그", "app")
         self.kind.addItem("접속 기록", "access")
-        self.kind.currentIndexChanged.connect(self.load)
+        self.kind.currentIndexChanged.connect(self._switch)
+        self.rows: list[str] | None = None  # 지금 보이는 기록. None 이면 새로 채움
+        self.loading = False
+        self.word = QLineEdit(placeholderText="찾기")
+        self.word.setAccessibleName("찾기")
+        self.word.setFixedWidth(220)
+        self.word.returnPressed.connect(self.find_word)
+        self.word.textEdited.connect(lambda: self.missing.setText(""))
+        self.missing = label("", "muted")
+        QShortcut(QKeySequence(QKeySequence.StandardKey.Find), self, self.word.setFocus)
         self.view = QPlainTextEdit(readOnly=True)
+        self.view.setMaximumBlockCount(5000)
+        colors = self.view.palette()  # 찾기 칸에 커서가 있어도 찾은 글자가 또렷하게 보이게 함
+        for role in (QPalette.ColorRole.Highlight, QPalette.ColorRole.HighlightedText):
+            colors.setColor(QPalette.ColorGroup.Inactive, role, colors.color(QPalette.ColorGroup.Active, role))
+        self.view.setPalette(colors)
         self.view.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 16)
-        lay.addLayout(row(self.kind, button("새로 고침", self.load), button("닫기", self.accept), stretch=2))
+        lay.addLayout(row(self.kind, self.missing, self.word, button("이전", self.find_word), button("다음", lambda: self.find_word(False)),
+                          button("닫기", self.accept), stretch=1))
         lay.addWidget(self.view)
+        self.timer = QTimer(self, interval=1000)
+        self.timer.timeout.connect(self.load)
+        self.finished.connect(self.timer.stop)
+        self.timer.start()
+        self.load()
+
+    def _switch(self) -> None:
+        self.rows, self.loading = None, False
         self.load()
 
     def load(self) -> None:
-        args = {"id": self.site["id"], "kind": self.kind.currentData(), "lines": 500}
-        in_background(lambda: client.post("logs", args)["text"], self._show, self._show)
+        if self.loading:
+            return
+        self.loading = True
+        kind = self.kind.currentData()
+        args = {"id": self.site["id"], "kind": kind, "lines": 500}
+
+        def done(text: str, failed: bool = False) -> None:
+            if kind != self.kind.currentData():  # 종류를 바꾸기 전에 물은 답
+                return
+            self.loading = False
+            if failed:
+                self.rows = None
+                self.view.setPlainText(text)
+            else:
+                self._show(text)
+
+        in_background(lambda: client.post("logs", args)["text"], done, lambda m: done(m, True))
 
     def _show(self, text: str) -> None:
+        """새로 생긴 줄만 뒤에 붙임. 맨 아래를 보고 있을 때만 따라 내려가고, 위를 읽는 중이면 그 자리에 둠"""
+        new, old = text.split("\n") if text else [], self.rows
+        if new == old:
+            return
+        self.rows = new
+        same = next((n for n in range(min(len(old), len(new)), 0, -1) if old[-n:] == new[:n]), 0) if old else 0
+        if same:
+            self.view.appendPlainText("\n".join(new[same:]))
+            return
         self.view.setPlainText(text or "기록이 없습니다.")
         self.view.verticalScrollBar().setValue(self.view.verticalScrollBar().maximum())
+
+    def find_word(self, up: bool = True) -> None:
+        """최근 기록이 아래에 있으므로 아래에서 위로 찾음. 끝에 닿으면 반대쪽 끝에서 이어 찾음"""
+        word = self.word.text()
+        if not word:
+            return
+        how = QTextDocument.FindFlag.FindBackward if up else QTextDocument.FindFlag(0)
+        doc, cursor = self.view.document(), self.view.textCursor()
+        if not cursor.hasSelection():
+            cursor.movePosition(QTextCursor.MoveOperation.End if up else QTextCursor.MoveOperation.Start)
+        hit = doc.find(word, cursor, how)
+        if hit.isNull():
+            cursor.movePosition(QTextCursor.MoveOperation.End if up else QTextCursor.MoveOperation.Start)
+            hit = doc.find(word, cursor, how)
+        self.missing.setText("찾는 글자가 없습니다." if hit.isNull() else "")
+        if not hit.isNull():
+            self.view.setTextCursor(hit)
 
 
 def qr_pixmap(text: str, size: int = 210) -> QPixmap:
@@ -496,10 +565,25 @@ class SiteCard(QFrame):
         lay.setColumnStretch(0, 1)
         lay.addLayout(row(name, state, label(), stretch=2), 0, 0)
         lay.addLayout(row(*buttons), 0, 1)
-        lay.addWidget(info, 1, 0, 1, 2)
+        lay.addWidget(info, 1, 0)
+        lay.addLayout(row(*(button(text, go) for text, go in window.editors(s)), stretch=0), 1, 1)
         notes = [(s["message"], color)] if s["message"] else []
         for i, (note, c) in enumerate(notes + [(w, ORANGE) for w in s["warnings"]]):
             lay.addWidget(colored(note, c), 2 + i, 0, 1, 2)
+
+
+def alert_icon(icon: QIcon) -> QIcon:
+    """오른쪽 아래에 빨간 점을 찍은 아이콘"""
+    pix = icon.pixmap(64, 64)
+    pix.setDevicePixelRatio(1)
+    w = pix.width()
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(RED))
+    p.drawEllipse(w // 2, w // 2, w // 2, w // 2)
+    p.end()
+    return QIcon(pix)
 
 
 class Window(QMainWindow):
@@ -508,6 +592,7 @@ class Window(QMainWindow):
         self.setWindowTitle(TITLE)
         self.resize(860, 560)
         self.shown: list | None = None
+        self.errors: dict[str, str] = {}  # 문제 있는 사이트와 그 까닭
         self.loading = self.lost = self.ready = False
         self.born = time.monotonic()
 
@@ -547,10 +632,12 @@ class Window(QMainWindow):
         self.menu = QMenu(self)
         self.menu.aboutToShow.connect(self._fill_menu)
         self._fill_menu()  # 맥은 빈 메뉴를 열지 않음
-        self.tray = QSystemTrayIcon(QApplication.windowIcon(), self)
+        self.icons = QApplication.windowIcon(), alert_icon(QApplication.windowIcon())
+        self.tray = QSystemTrayIcon(self.icons[0], self)
         self.tray.setToolTip(TITLE)
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self._tray_clicked)
+        self.tray.messageClicked.connect(self.open)
         self.tray.show()
         QApplication.instance().applicationStateChanged.connect(self._activated)
         in_background(client.start_up, self._started, self.say)
@@ -566,10 +653,13 @@ class Window(QMainWindow):
             sub = m.addMenu(f"{s['id']} · {STATES[s['state']][0]}")
             if s["state"] == "stopped":
                 sub.addAction("시작", lambda s=s: self.act("start", s))
-                continue
-            sub.addAction("브라우저로 열기", lambda s=s: QDesktopServices.openUrl(QUrl(s["url"]))).setEnabled(s["state"] == "running")
-            sub.addAction("재시작", lambda s=s: self.act("restart", s))
-            sub.addAction("중지", lambda s=s: self.act("stop", s))
+            else:
+                sub.addAction("브라우저로 열기", lambda s=s: QDesktopServices.openUrl(QUrl(s["url"]))).setEnabled(s["state"] == "running")
+                sub.addAction("재시작", lambda s=s: self.act("restart", s))
+                sub.addAction("중지", lambda s=s: self.act("stop", s))
+            sub.addSeparator()
+            for text, go in self.editors(s):
+                sub.addAction(text, go)
         if not self.shown:
             m.addAction("등록한 사이트 없음" if self.ready else "관리자를 켜는 중").setEnabled(False)
         m.addSeparator()
@@ -659,6 +749,7 @@ class Window(QMainWindow):
         if self.lost:
             self.lost = False
             self.say()
+        self._alert(sites)
         if sites == self.shown:
             return
         self.shown = sites
@@ -674,6 +765,31 @@ class Window(QMainWindow):
             empty.setMinimumHeight(220)
             self.list.addWidget(empty)
         self.list.addStretch()
+
+    def _alert(self, sites: list) -> None:
+        """문제가 새로 생긴 사이트를 한 번만 알림. 관리 창을 보고 있으면 거기에 나오므로 아이콘만 바꿈"""
+        errors = {s["id"]: s["message"] or "" for s in sites if s["state"] == "error"}
+        new = [i for i in errors if i not in self.errors]
+        if errors.keys() != self.errors.keys():
+            self.tray.setIcon(self.icons[bool(errors)])
+            self.tray.setToolTip(f"{TITLE}\n문제 있음: {', '.join(errors)}" if errors else TITLE)
+        self.errors = errors
+        if new and not self.isActiveWindow():
+            self.tray.showMessage(f"사이트 문제: {', '.join(new)}", errors[new[0]] if len(new) == 1 else f"사이트 {len(new)}개가 열리지 않습니다.",
+                                  QSystemTrayIcon.MessageIcon.Warning, 0)  # 0: 자리를 비운 사이에 떠도 알림 센터에 남음
+
+    def editors(self, s: dict) -> list[tuple]:
+        """(단추 이름, 누르면 할 일)"""
+        def failed(message: str) -> None:
+            self.say(message)
+            if not self.isVisible():
+                self.tray.showMessage(TITLE, message, QSystemTrayIcon.MessageIcon.Warning)
+
+        def opener(work):
+            return lambda: in_background(work, lambda _: self.say(), failed)
+
+        return [("VS Code로 열기", opener(lambda: editor.open_vscode(s["dir"]))),
+                ("Claude Code로 열기", opener(lambda: editor.open_claude(s["dir"], s["id"])))]
 
     def act(self, name: str, s: dict) -> None:
         # 같은 단추를 거듭 누르지 못하게 하고, 끝나면 목록을 새로 그려 되살림

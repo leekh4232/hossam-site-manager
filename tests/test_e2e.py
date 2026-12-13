@@ -177,6 +177,44 @@ def test_express(e):
     assert (e.root / "broken/server.js").exists()
 
 
+def test_reload(e):
+    server = e.root / "live/server.js"
+    e.put("live/server.js", "require('http').createServer((q, r) => r.end('one')).listen(process.env.PORT, process.env.HOST)")
+    s = e.hsm("add", "live", "kind=express", f"dir={e.root}/live", "dataDir=store", "reload=true")
+    assert s["reload"] is True and fetch(s["url"]) == (200, "one")
+
+    def restarts():
+        return e.hsm("logs", "live").count("코드가 바뀌어")
+
+    time.sleep(2.5)
+    # 코드가 아닌 파일, 데이터 폴더와 node_modules 안의 파일로는 다시 시작하지 않음
+    for path in ("live/app.db", "live/store/x.js", "live/node_modules/x/index.js"):
+        e.put(path, "1")
+    time.sleep(3.5)
+    assert restarts() == 0
+    code = server.read_text()
+    server.write_text(code.replace("one", "two"))
+    until(lambda: fetch(s["url"]) == (200, "two"))
+    # 잘못 저장해 앱이 죽어도 고쳐 저장하면 되살아남
+    server.write_text("throw new Error('oops')")
+    until(lambda: "oops" in e.hsm("logs", "live"))
+    server.write_text(code.replace("one", "three"))
+    until(lambda: fetch(s["url"]) == (200, "three"))
+    time.sleep(2.5)
+    assert restarts() == 3
+    e.hsm("update", "live", "reload=false")
+    server.write_text(code)
+    time.sleep(3.5)
+    assert fetch(s["url"]) == (200, "three")
+    # 꺼 둔 사이트는 저장해도 켜지 않음
+    e.hsm("update", "live", "reload=true")
+    e.hsm("stop", "live")
+    server.write_text(code.replace("one", "four"))
+    time.sleep(3.5)
+    assert e.site("live")["state"] == "stopped"
+    e.hsm("remove", "live")
+
+
 def test_https_and_ca(e):
     r = e.root
     tls = "tls=" + json.dumps({"cert": f"{r}/site.crt", "key": f"{r}/site.key"})

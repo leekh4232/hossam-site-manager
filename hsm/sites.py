@@ -6,6 +6,7 @@ root         static: dir 안의 공개 폴더
 entry        flask 는 모듈:속성, express 는 dir 안의 js 파일
 dataDir      앱이 파일을 저장할 dir 안의 폴더. DATA_DIR 로 넘김
 vars         앱에 넘길 환경 변수
+reload       True 면 코드 파일이 바뀔 때 앱을 다시 시작함(flask·express)
 maxBodyMB, maxConcurrent
 auth         {user, hash}
 tls          {cert, key}
@@ -22,7 +23,7 @@ from .tls import check_tls, read_ca
 from .util import HsmError
 
 # 창·명령·AI 가 바꿀 수 있는 항목
-EDITABLE = ("dir", "port", "lan", "maxBodyMB", "root", "entry", "dataDir", "vars", "maxConcurrent", "auth", "tls", "ca")
+EDITABLE = ("dir", "port", "lan", "maxBodyMB", "root", "entry", "dataDir", "vars", "reload", "maxConcurrent", "auth", "tls", "ca")
 # 관리자가 앱에 넘기는 이름이라 vars 로 덮을 수 없음
 _RESERVED = re.compile(r"PORT|HOST|APP_ENV|SITE_ID|SITE_UNIT|SECRETS_DIR|DATA_DIR|NODE_ENV|HSM_.*", re.I)
 
@@ -77,6 +78,7 @@ def check_site(s: dict) -> None:
             must(_inside(entry) and re.fullmatch(r"\w[\w./-]*\.(m?js|cjs)", entry), "진입점은 사이트 폴더 안의 js 파일, 예: server.js")
             must(Path(s["dir"], entry).is_file(), f"진입점 파일이 없음: {Path(s['dir'], entry)}")
         must(_is_int(s.get("maxConcurrent"), 1), "동시 요청 제한은 1 이상의 정수")
+        must(type(s.get("reload", False)) is bool, "reload 는 true 또는 false")
         must("dataDir" not in s or _inside(s["dataDir"]), "데이터 폴더는 사이트 폴더 안의 상대 경로")
         for k, v in s.get("vars", {}).items():
             must(re.fullmatch(r"[A-Za-z_]\w*", k, re.A) and not _RESERVED.fullmatch(k), f"환경 변수로 쓸 수 없는 이름: {k}")
