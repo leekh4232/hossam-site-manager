@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from html import escape
+from pathlib import Path
 
 from PySide6.QtCore import QLibraryInfo, QObject, QRunnable, Qt, QThreadPool, QTimer, QTranslator, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFontDatabase, QIcon, QImage, QIntValidator, QKeySequence, QPainter, QPalette, QPixmap,
@@ -16,7 +17,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFil
                                QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
                                QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget)
 
-from . import __version__, autostart, client, editor, theme, update
+from . import __version__, autostart, client, detect, editor, theme, update
 from .util import ASSETS, DATA, FROZEN, HsmError
 
 TITLE = "Hossam Site Manager"
@@ -53,7 +54,7 @@ def in_background(work, done, failed, progress=None) -> None:
         try:
             result = work(b.progress.emit) if progress else work()
         except ConnectionError:
-            b.failed.emit("관리자가 꺼져 있습니다. 창을 닫고 다시 열어 주세요.")
+            b.failed.emit("관리자가 꺼져 있습니다. 관리 창에서 「다시 켜기」를 눌러 주세요.")
         except Exception as e:
             b.failed.emit(str(e) or type(e).__name__)
         else:
@@ -101,10 +102,11 @@ def colored(text: str, color: str) -> QLabel:
 # ---- 사이트 추가·설정
 
 class EditDialog(QDialog):
-    def __init__(self, parent, site: dict | None):
+    def __init__(self, parent, site: dict | None, preset: dict | None = None):
+        """preset: 새로 추가할 때 미리 채울 값"""
         super().__init__(parent)
         self.site = site
-        s = site or {}
+        s = site or preset or {}
         self.setWindowTitle(f"{s['id']} 설정" if site else "사이트 추가")
         self.form = QVBoxLayout()
         self.form.setContentsMargins(24, 20, 24, 8)
@@ -570,6 +572,9 @@ class SiteCard(QFrame):
         notes = [(s["message"], color)] if s["message"] else []
         for i, (note, c) in enumerate(notes + [(w, ORANGE) for w in s["warnings"]]):
             lay.addWidget(colored(note, c), 2 + i, 0, 1, 2)
+        if s["state"] == "error":
+            lay.addLayout(row(button("Claude에게 맡기기", window.opener(lambda: editor.open_claude(s["dir"], s["id"], editor.fix_args(s))), "primary"), stretch=0),
+                          2 + len(notes) + len(s["warnings"]), 0, 1, 2)
 
 
 def alert_icon(icon: QIcon) -> QIcon:
@@ -593,13 +598,18 @@ class Window(QMainWindow):
         self.resize(860, 560)
         self.shown: list | None = None
         self.errors: dict[str, str] = {}  # 문제 있는 사이트와 그 까닭
-        self.loading = self.lost = self.ready = False
+        self.loading = self.ready = self.starting = False
+        self.lost = False  # 바로 앞 조회가 실패함
+        self.down = False  # 거듭 실패해 관리자가 꺼진 것으로 봄
         self.born = time.monotonic()
 
         self.add = button("사이트 추가", lambda: self.edit(None), "primary")
         self.add.setEnabled(False)
         self.note = colored("", RED)
+        self.wake = button("다시 켜기", self._boot, "primary")
         self.note.hide()
+        self.wake.hide()
+        self.setAcceptDrops(True)
         self.list = QVBoxLayout()
         self.list.setSpacing(10)
         self.list.setContentsMargins(0, 0, 0, 0)
@@ -622,7 +632,10 @@ class Window(QMainWindow):
         lay.setContentsMargins(24, 18, 24, 16)
         lay.setSpacing(14)
         lay.addLayout(row(label(TITLE, "brand"), self.add, stretch=1))
-        lay.addWidget(self.note)
+        notice = QHBoxLayout()
+        notice.addWidget(self.note, 1)
+        notice.addWidget(self.wake)
+        lay.addLayout(notice)
         lay.addWidget(scroll, 1)
         lay.addLayout(row(self.auto, button("모두 끄고 닫기", self._shut_down), self.check, stretch=1))
         self.setCentralWidget(body)
@@ -640,7 +653,20 @@ class Window(QMainWindow):
         self.tray.messageClicked.connect(self.open)
         self.tray.show()
         QApplication.instance().applicationStateChanged.connect(self._activated)
-        in_background(client.start_up, self._started, self.say)
+        self._boot()
+
+    def _boot(self) -> None:
+        """관리자를 켬. 이미 켜져 있으면 그대로 둠"""
+        if self.starting:
+            return
+        self.starting = True
+        self.wake.setEnabled(False)
+
+        def done(_=None) -> None:
+            self.starting = False
+            self.wake.setEnabled(True)
+
+        in_background(client.start_up, lambda _: (done(), self._started()), lambda m: (done(), self.say(m)))
 
     # ---- 트레이와 창 열기
 
@@ -649,7 +675,9 @@ class Window(QMainWindow):
         m.clear()
         m.addAction("관리 창 열기", self.open)
         m.addSeparator()
-        for s in self.shown or []:
+        if self.down:
+            m.addAction("관리자가 꺼져 있음 · 다시 켜기", self._boot)
+        for s in [] if self.down else self.shown or []:
             sub = m.addMenu(f"{s['id']} · {STATES[s['state']][0]}")
             if s["state"] == "stopped":
                 sub.addAction("시작", lambda s=s: self.act("start", s))
@@ -660,7 +688,9 @@ class Window(QMainWindow):
             sub.addSeparator()
             for text, go in self.editors(s):
                 sub.addAction(text, go)
-        if not self.shown:
+            if s["state"] == "error":
+                sub.addAction("Claude에게 맡기기", self.opener(lambda s=s: editor.open_claude(s["dir"], s["id"], editor.fix_args(s))))
+        if not self.shown and not self.down:
             m.addAction("등록한 사이트 없음" if self.ready else "관리자를 켜는 중").setEnabled(False)
         m.addSeparator()
         auto = m.addAction("로그인할 때 자동 시작", lambda: self._autostart(not autostart.enabled()))
@@ -698,11 +728,9 @@ class Window(QMainWindow):
         top = QApplication.activeModalWidget() or self
         top.raise_()
         top.activateWindow()
-        if not hidden:
-            return
-        if not self.ready or self.lost:
-            in_background(client.start_up, self._started, self.say)
-        else:
+        if self.lost or (hidden and not self.ready):
+            self._boot()
+        elif hidden:
             self.refresh()
             if check:
                 self._news()
@@ -741,14 +769,22 @@ class Window(QMainWindow):
 
     def _lost(self, message: str) -> None:
         self.loading = False
+        if self.lost and not self.down and self.timer.isActive():  # 자동 시작을 켜면 저절로 다시 뜨므로 한 번 더 확인하고 알림
+            self.down = True
+            self._badge()
+            if not self.isActiveWindow():
+                self.tray.showMessage("관리자가 꺼졌습니다", "사이트를 관리할 수 없습니다. 누르면 다시 켭니다.", QSystemTrayIcon.MessageIcon.Warning, 0)
         self.lost = True
         self.say(message)
+        self.wake.show()
 
     def _show(self, sites: list) -> None:
         self.loading = False
         if self.lost:
-            self.lost = False
+            self.lost = self.down = False
             self.say()
+            self.wake.hide()
+            self._badge()
         self._alert(sites)
         if sites == self.shown:
             return
@@ -760,36 +796,60 @@ class Window(QMainWindow):
         for s in sites:
             self.list.addWidget(SiteCard(self, s))
         if not sites:
-            empty = label("등록한 사이트가 없습니다.\n「사이트 추가」에서 폴더를 고르면 바로 열 수 있습니다.", "muted")
+            empty = label("등록한 사이트가 없습니다.\n「사이트 추가」에서 폴더를 고르면 바로 열 수 있습니다.\n폴더를 이 창에 끌어다 놓아도 됩니다.", "muted")
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
             empty.setMinimumHeight(220)
             self.list.addWidget(empty)
         self.list.addStretch()
 
+    def _badge(self) -> None:
+        self.tray.setIcon(self.icons[bool(self.down or self.errors)])
+        trouble = "관리자가 꺼져 있음" if self.down else f"문제 있음: {', '.join(self.errors)}" if self.errors else ""
+        self.tray.setToolTip(f"{TITLE}\n{trouble}" if trouble else TITLE)
+
     def _alert(self, sites: list) -> None:
         """문제가 새로 생긴 사이트를 한 번만 알림. 관리 창을 보고 있으면 거기에 나오므로 아이콘만 바꿈"""
         errors = {s["id"]: s["message"] or "" for s in sites if s["state"] == "error"}
         new = [i for i in errors if i not in self.errors]
-        if errors.keys() != self.errors.keys():
-            self.tray.setIcon(self.icons[bool(errors)])
-            self.tray.setToolTip(f"{TITLE}\n문제 있음: {', '.join(errors)}" if errors else TITLE)
-        self.errors = errors
+        changed, self.errors = errors.keys() != self.errors.keys(), errors
+        if changed:
+            self._badge()
         if new and not self.isActiveWindow():
             self.tray.showMessage(f"사이트 문제: {', '.join(new)}", errors[new[0]] if len(new) == 1 else f"사이트 {len(new)}개가 열리지 않습니다.",
                                   QSystemTrayIcon.MessageIcon.Warning, 0)  # 0: 자리를 비운 사이에 떠도 알림 센터에 남음
 
-    def editors(self, s: dict) -> list[tuple]:
-        """(단추 이름, 누르면 할 일)"""
+    def opener(self, work):
+        """다른 프로그램을 여는 단추가 할 일. 실패하면 알림"""
         def failed(message: str) -> None:
             self.say(message)
             if not self.isVisible():
                 self.tray.showMessage(TITLE, message, QSystemTrayIcon.MessageIcon.Warning)
 
-        def opener(work):
-            return lambda: in_background(work, lambda _: self.say(), failed)
+        return lambda: in_background(work, lambda _: self.say(), failed)
 
-        return [("VS Code로 열기", opener(lambda: editor.open_vscode(s["dir"]))),
-                ("Claude Code로 열기", opener(lambda: editor.open_claude(s["dir"], s["id"])))]
+    def editors(self, s: dict) -> list[tuple]:
+        """(단추 이름, 누르면 할 일)"""
+        return [("VS Code로 열기", self.opener(lambda: editor.open_vscode(s["dir"]))),
+                ("Claude Code로 열기", self.opener(lambda: editor.open_claude(s["dir"], s["id"])))]
+
+    # ---- 폴더 끌어다 놓기
+
+    def _dropped(self, event) -> str | None:
+        """폴더 하나일 때만 그 경로"""
+        urls = event.mimeData().urls()
+        path = urls[0].toLocalFile().rstrip("/") if len(urls) == 1 else ""
+        return path if path and self.add.isEnabled() and Path(path).is_dir() else None
+
+    def dragEnterEvent(self, event) -> None:
+        if self._dropped(event):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:
+        if path := self._dropped(event):
+            event.acceptProposedAction()
+            preset = detect.guess(path, {s["id"] for s in self.shown or []})
+            # 끌어 놓기가 끝난 뒤에 열어야 Finder·탐색기가 기다리지 않음
+            QTimer.singleShot(0, lambda: self.edit(None, preset))
 
     def act(self, name: str, s: dict) -> None:
         # 같은 단추를 거듭 누르지 못하게 하고, 끝나면 목록을 새로 그려 되살림
@@ -806,10 +866,10 @@ class Window(QMainWindow):
 
         in_background(lambda: client.post(name, {"id": s["id"]}), lambda _: done(""), done)
 
-    def edit(self, s: dict | None) -> None:
+    def edit(self, s: dict | None, preset: dict | None = None) -> None:
         def show(site: dict | None) -> None:
             self.say()
-            if EditDialog(self, site).exec():
+            if EditDialog(self, site, preset).exec():
                 self.refresh()
 
         if s:

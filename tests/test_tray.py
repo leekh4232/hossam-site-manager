@@ -1,10 +1,12 @@
-"""트레이 메뉴와 창 닫기, 알림, 로그 창. 화면 없이 확인하고 관리자는 띄우지 않음."""
+"""트레이 메뉴와 창 닫기, 알림, 로그 창, 폴더 끌어다 놓기. 화면 없이 확인하고 관리자는 띄우지 않음."""
 import os
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import QMimeData, QUrl  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from hsm import autostart, editor, gui  # noqa: E402
@@ -120,11 +122,73 @@ def test_claude_script_runs_in_odd_folder(tmp_path):
     folder.mkdir()
     (tmp_path / "bin").mkdir()
     fake = tmp_path / "bin/claude"
-    fake.write_text("#!/bin/sh\npwd > ran\n")
+    fake.write_text("#!/bin/sh\npwd > ran\nprintf '%s|' \"$@\" > args\n")
     fake.chmod(0o700)
     script = tmp_path / "x.command"
-    script.write_text(editor.claude_script(str(folder)).replace("#!/bin/zsh -il\n", f"#!/bin/zsh\nPATH={tmp_path}/bin:$PATH\n"))
+    script.write_text(editor.claude_script(str(folder), ["it's $HOME `x` \"q\"", "--add-dir", "/a b"]).replace("#!/bin/zsh -il\n", f"#!/bin/zsh\nPATH={tmp_path}/bin:$PATH\n"))
     script.chmod(0o700)
     subprocess.run([str(script)], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
     assert (folder / "ran").read_text().strip().endswith(folder.name)
+    assert (folder / "args").read_text() == "it's $HOME `x` \"q\"|--add-dir|/a b|"
     assert not script.exists()
+
+
+def test_claude_gets_the_error(window, monkeypatch, tmp_path):
+    monkeypatch.setattr(editor, "DATA", tmp_path)
+    bad = {**site("api", "error"), "message": "앱이\n 멈춤"}
+    assert len(editor.fix_args(bad)) == 1 and "앱이 멈춤" in editor.fix_args(bad)[0]
+    (tmp_path / "logs/api").mkdir(parents=True)
+    (tmp_path / "logs/api/app.log").write_text("x")
+    ask, flag, logs = editor.fix_args(bad)
+    assert str(tmp_path / "logs/api/app.log") in ask and (flag, logs) == ("--add-dir", str(tmp_path / "logs/api"))
+    # 문제 있는 사이트에만 나옴
+    window._show([site("web", "running"), bad])
+    window._fill_menu()
+    web, api = ([b.text() for b in a.menu().actions()] for a in window.menu.actions() if a.menu())
+    assert "Claude에게 맡기기" not in web and "Claude에게 맡기기" in api
+
+
+def test_manager_down_is_told_once(window, monkeypatch):
+    told, boots = [], []
+    monkeypatch.setattr(window.tray, "showMessage", lambda title, *_: told.append(title))
+    monkeypatch.setattr(gui, "in_background", lambda work, *_: boots.append(work))
+    window.starting = False
+    window._started()
+    window._show([site("web", "running")])
+    window._lost("꺼짐")
+    assert told == []  # 한 번 실패한 것으로는 알리지 않음
+    window._lost("꺼짐")
+    window._lost("꺼짐")
+    assert told == ["관리자가 꺼졌습니다"] and "관리자" in window.tray.toolTip()
+    window._fill_menu()
+    assert not [a for a in window.menu.actions() if a.menu()]
+    boots.clear()
+    window.open()
+    window.open()
+    assert boots == [gui.client.start_up]  # 거듭 눌러도 한 번만 켬
+    window._show([site("web", "running")])
+    assert window.tray.toolTip() == gui.TITLE and window.wake.isHidden()
+
+
+def test_drop_folder(window, monkeypatch, tmp_path):
+    (tmp_path / "shop").mkdir()
+    (tmp_path / "shop/app.py").write_text("from flask import Flask\nserver = Flask(__name__)\n")
+
+    def drop(*paths):
+        data = QMimeData()
+        data.setUrls([QUrl.fromLocalFile(str(p)) for p in paths])
+        window.dropEvent(SimpleNamespace(mimeData=lambda: data, acceptProposedAction=lambda: None))
+        QApplication.processEvents()
+
+    got = []
+    monkeypatch.setattr(window, "edit", lambda s, preset: got.append((s, preset)))
+    window._show([site("shop", "running")])
+    window.add.setEnabled(True)
+    drop(tmp_path / "shop/app.py")
+    drop(tmp_path, tmp_path / "shop")
+    assert got == []
+    drop(tmp_path / "shop")
+    preset = {"id": "shop-2", "dir": got[0][1]["dir"], "kind": "flask", "entry": "app:server"}
+    assert got == [(None, preset)] and os.path.samefile(preset["dir"], tmp_path / "shop")
+    values = gui.EditDialog(window, None, preset)._values()
+    assert {k: values[k] for k in preset} == preset
