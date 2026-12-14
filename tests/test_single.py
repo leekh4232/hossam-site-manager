@@ -1,8 +1,13 @@
 """한 번만 실행: 두 번째 실행은 자리를 얻지 못하고 첫 실행에 창 띄우기를 알린다."""
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import uuid
+from pathlib import Path
 
+import pytest
 from PySide6.QtCore import QThread
 from PySide6.QtWidgets import QApplication
 
@@ -87,3 +92,37 @@ def test_강제로_끝난_실행의_잠금은_무시함():
     inst = single.acquire(name)
     assert inst is not None
     _kept.append(inst)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="맥은 며칠 쓰지 않은 임시 파일을 지움")
+def test_임시_폴더가_청소돼도_하나만_남고_창을_띄움():
+    root = Path(tempfile.mkdtemp(prefix="hsm-", dir="/tmp"))  # 유닉스 소켓 경로가 길면 열리지 않아 짧은 곳에 만듦
+    tmp = root / "tmp"
+    tmp.mkdir()
+    env = {**os.environ, "HSM_DATA_DIR": str(root / "data"), "TMPDIR": str(tmp), "QT_QPA_PLATFORM": "offscreen"}
+    code = ("import sys; from PySide6.QtCore import QTimer; from hsm import gui; "
+            "gui.Window._boot = lambda self: QTimer.singleShot(0, lambda: print('떴음', flush=True)); "
+            "gui.Window.open = lambda self: print('창', flush=True); sys.argv = ['hsm', *sys.argv[1:]]; gui.main()")
+
+    def launch(*args):
+        return subprocess.Popen([sys.executable, "-c", code, *args], env=env, stdout=subprocess.PIPE, text=True)
+
+    first = launch("--tray")
+    try:
+        assert first.stdout.readline().strip() == "떴음"
+        for p in tmp.iterdir():
+            p.unlink()
+        second = launch()
+        try:
+            assert second.communicate(timeout=10)[0] == ""
+        finally:
+            second.kill()
+        assert first.stdout.readline().strip() == "창"
+        first.kill()  # 강제로 끝난 뒤에는 다시 켜짐
+        first.wait()
+        first = launch()
+        assert first.stdout.readline().strip() == "떴음"
+    finally:
+        first.kill()
+        first.wait()
+        shutil.rmtree(root)

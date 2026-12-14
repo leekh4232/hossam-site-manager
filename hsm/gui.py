@@ -1015,7 +1015,7 @@ def main() -> int:
     # 이미 떠 있으면 그 창을 열고 끝냄. 트레이 아이콘이 둘 생기지 않게 함
     # 잠금 파일로 막으므로 앱이 바빠 소켓 연결이 늦어도 둘째 실행이 뚫리지 않음
     instance = single.acquire(f"hsm-{hashlib.sha256(str(DATA).encode()).hexdigest()[:12]}",
-                              b"tray" if in_tray else b"open")
+                              b"tray" if in_tray else b"open", DATA)
     if instance is None:
         return 0
     app.setQuitOnLastWindowClosed(False)
