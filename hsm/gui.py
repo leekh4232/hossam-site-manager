@@ -768,18 +768,24 @@ class Window(QMainWindow):
             show_in_dock(False)
 
     def open(self, check: bool = True) -> None:
-        hidden = not self.isVisible()
+        hidden, minimized = not self.isVisible(), self.isMinimized()
         self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self.show()
-        top = QApplication.activeModalWidget() or self
-        top.raise_()
-        top.activateWindow()
+        self._to_front()
+        if minimized and sys.platform == "darwin":
+            # 맥은 Dock 에서 펼치는 중인 창의 활성화 요청을 무시하므로, 펼치기 시작한 뒤 한 번 더 요청함
+            QTimer.singleShot(200, self, self._to_front)
         if self.lost or (hidden and not self.ready):
             self._boot()
         elif hidden:
             self.refresh()
             if check:
                 self._news()
+
+    def _to_front(self) -> None:
+        top = QApplication.activeModalWidget() or self
+        top.raise_()
+        top.activateWindow()
 
     def _check_from_tray(self) -> None:
         self.open(check=False)

@@ -1,13 +1,15 @@
 """트레이 메뉴와 창 닫기, 알림, 로그 창, 폴더 끌어다 놓기. 화면 없이 확인하고 관리자는 띄우지 않음."""
 import os
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QMimeData, QUrl  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog  # noqa: E402
 
 from hsm import autostart, editor, gui  # noqa: E402
 
@@ -57,6 +59,26 @@ def test_close_keeps_tray(window):
     assert window.close() and not window.isVisible() and window.tray.isVisible()
     window.open()
     assert window.isVisible()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="맥은 펼치는 중인 창의 활성화 요청을 무시함")
+@pytest.mark.parametrize("modal", [False, True])
+def test_minimized_window_asks_again(window, monkeypatch, modal):
+    """펼친 뒤 한 번 더 앞으로 가져옴. 떠 있는 대화 상자가 있으면 그것을 가져옴"""
+    window.showMinimized()
+    top = QDialog(window) if modal else window
+    if modal:
+        top.setModal(True)
+        top.show()
+    calls = []
+    monkeypatch.setattr(top, "activateWindow", lambda: calls.append(window.isMinimized()))
+    window.open()
+    assert calls == [False]
+    QTest.qWait(400)
+    assert calls == [False, False]
+    window.open()  # 최소화하지 않은 창은 한 번이면 됨
+    QTest.qWait(400)
+    assert len(calls) == 3
 
 
 def test_error_is_told_once(window, monkeypatch):
