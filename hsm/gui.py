@@ -12,12 +12,11 @@ from pathlib import Path
 from PySide6.QtCore import QLibraryInfo, QObject, QRunnable, Qt, QThreadPool, QTimer, QTranslator, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFontDatabase, QIcon, QImage, QIntValidator, QKeySequence, QPainter, QPalette, QPixmap,
                            QShortcut, QTextCursor, QTextDocument)
-from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
                                QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget)
 
-from . import __version__, autostart, client, detect, editor, theme, update
+from . import __version__, autostart, client, detect, editor, single, theme, update
 from .util import ASSETS, DATA, FROZEN, HsmError
 
 TITLE = "Hossam Site Manager"
@@ -1014,18 +1013,11 @@ def main() -> int:
     in_tray = autostart.TRAY_FLAG in sys.argv
     app = QApplication(sys.argv[:1])
     # 이미 떠 있으면 그 창을 열고 끝냄. 트레이 아이콘이 둘 생기지 않게 함
-    channel = f"hsm-{hashlib.sha256(str(DATA).encode()).hexdigest()[:12]}"
-    other = QLocalSocket()
-    other.connectToServer(channel)
-    if other.waitForConnected(1000):
-        other.write(b"tray" if in_tray else b"open")
-        other.waitForBytesWritten(1000)
-        other.disconnectFromServer()
+    # 잠금 파일로 막으므로 앱이 바빠 소켓 연결이 늦어도 둘째 실행이 뚫리지 않음
+    instance = single.acquire(f"hsm-{hashlib.sha256(str(DATA).encode()).hexdigest()[:12]}",
+                              b"tray" if in_tray else b"open")
+    if instance is None:
         return 0
-    QLocalServer.removeServer(channel)  # 강제로 끝난 앱이 남긴 것
-    server = QLocalServer(app)
-    server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
-    server.listen(channel)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName(TITLE)
     app.setWindowIcon(QIcon(str(ASSETS / "icon.png")))
@@ -1034,13 +1026,7 @@ def main() -> int:
         app.installTranslator(ko)
     theme.apply(app)
     window = Window()
-
-    def called() -> None:
-        peer = server.nextPendingConnection()
-        peer.disconnected.connect(peer.deleteLater)
-        peer.readyRead.connect(lambda: window.open() if bytes(peer.readAll().data()) == b"open" else None)
-
-    server.newConnection.connect(called)
+    instance.on_message(lambda m: window.open() if m == b"open" else None)
     if in_tray:
         show_in_dock(False)
     else:
