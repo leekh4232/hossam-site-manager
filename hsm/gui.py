@@ -674,7 +674,7 @@ class Window(QMainWindow):
         notice.addWidget(self.wake)
         lay.addLayout(notice)
         lay.addWidget(scroll, 1)
-        lay.addLayout(row(self.auto, button("모두 끄고 닫기", self._shut_down), self.check, stretch=1))
+        lay.addLayout(row(self.auto, button("모두 끄고 닫기", self._shut_down), button("MCP 등록", self._mcp), self.check, stretch=1))
         self.setCentralWidget(body)
 
         self.timer = QTimer(self, interval=2000)
@@ -954,6 +954,10 @@ class Window(QMainWindow):
         from .gui_apache import ApacheDialog
         ApacheDialog(self).exec()
         self.refresh()
+
+    def _mcp(self) -> None:
+        from .gui_mcp import McpDialog
+        McpDialog(self).exec()
 
     def share(self, s: dict) -> None:
         in_background(lambda: client.post("share", {"id": s["id"]}), lambda r: ShareDialog(self, s["id"], r).exec(), self.say)

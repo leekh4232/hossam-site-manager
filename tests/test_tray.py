@@ -253,3 +253,37 @@ def test_vhosts_share_the_list(window, monkeypatch):
     assert subs["shop.test · 실행 중"] == ["브라우저로 열기", *EDITORS] and len(subs) == 2
     window._show([site("web", "running")])
     assert window.add_host.isHidden()
+
+
+def test_mcp_dialog_shows_targets_and_asks_before_replacing(monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from hsm import gui_mcp, mcp_setup
+    QApplication.instance() or QApplication([])
+    command = ["/Apps/Hossam Site Manager.app/Contents/MacOS/hsm", "mcp"]
+    targets = [mcp_setup.Target("claude", "/bin/claude", current=["/old/hsm", "mcp"]), mcp_setup.Target("codex", None)]
+    monkeypatch.setattr(mcp_setup, "server_command", lambda: command)
+    monkeypatch.setattr(gui_mcp, "in_background", lambda work, done, failed: done(work()))
+    monkeypatch.setattr(mcp_setup, "detect", lambda: (targets, []))
+    done = []
+    monkeypatch.setattr(mcp_setup, "register", lambda t, c, p: done.append((t.key, c)) or "")
+    d = gui_mcp.McpDialog(None)
+    claude, codex = d.checks
+    assert claude.isChecked() and not codex.isEnabled()
+    assert any(w.text().startswith("설치되어 있지 않음") for w in d.findChildren(gui.QLabel))
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.No)
+    d._register()
+    assert done == []  # 바꿀지 물었을 때 아니요
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Yes)
+    d._register()
+    assert done == [("claude", command)]
+    assert "Claude Code: 등록함" in d.result.text() and "새로 시작" in d.result.text()
+
+
+def test_mcp_dialog_refuses_source_run(monkeypatch):
+    from hsm import gui_mcp, mcp_setup
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(gui_mcp, "in_background", lambda work, done, failed: done(work()))
+    monkeypatch.setattr(mcp_setup, "detect", lambda: ([mcp_setup.Target("claude", "/bin/claude")], []))
+    d = gui_mcp.McpDialog(None)
+    assert not d.go.isEnabled()
+    assert any("소스로 실행 중" in w.text() for w in d.findChildren(gui.QLabel))
