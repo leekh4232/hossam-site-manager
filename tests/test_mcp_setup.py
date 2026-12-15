@@ -70,12 +70,13 @@ def test_server_command_only_for_installed_app(monkeypatch):
 
 def test_add_commands_keep_spaced_path_as_one_argument():
     command = ["/Applications/Hossam Site Manager.app/Contents/MacOS/hsm", "mcp"]
-    claude = Target("claude", Path("/x/claude"))
-    assert mcp_setup.add_commands(claude, command, replace=False) == [
-        ["/x/claude", "mcp", "add", "--scope", "user", "hsm", "--", *command]]
-    assert mcp_setup.add_commands(claude, command, replace=True)[0] == ["/x/claude", "mcp", "remove", "--scope", "user", "hsm"]
-    assert mcp_setup.add_commands(Target("codex", Path("/x/codex")), command, replace=True) == [
-        ["/x/codex", "mcp", "add", "hsm", "--", *command]]
+    claude, codex = Path("/x/claude"), Path("/x/codex")
+    t = Target("claude", claude)
+    assert mcp_setup.add_commands(t, command, replace=False) == [
+        [str(claude), "mcp", "add", "--scope", "user", "hsm", "--", *command]]
+    assert mcp_setup.add_commands(t, command, replace=True)[0] == [str(claude), "mcp", "remove", "--scope", "user", "hsm"]
+    assert mcp_setup.add_commands(Target("codex", codex), command, replace=True) == [
+        [str(codex), "mcp", "add", "hsm", "--", *command]]
 
 
 def test_reads_claude_registration_from_its_config(tmp_path):
