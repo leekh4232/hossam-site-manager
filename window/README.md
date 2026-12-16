@@ -83,7 +83,7 @@ window/dev/hsm_shim.py manager stop   # 끝나면 관리자를 끔
 ```sh
 export HOME=/tmp/hsm-dev/home HSM_DATA_DIR=/tmp/hsm-dev/grab QT_QPA_PLATFORM=offscreen   # 실제 화면으로 볼 때는 QT_QPA_PLATFORM 을 뺌
 python3 window/tools/grab_python.py /tmp/shots/py dark          # QR 코드에 segno 가 필요함
-build/window/hsm-window-grab window/tools/canned.json /tmp/shots/cpp dark
+build/window/hsm-window-grab window/tools/canned.json /tmp/shots/cpp dark   # 넷째 인자(share 등)로 한 화면만 뜰 수 있음
 python3 window/tools/compare.py /tmp/shots/py /tmp/shots/cpp /tmp/shots/diff   # Pillow 가 필요함
 ```
 

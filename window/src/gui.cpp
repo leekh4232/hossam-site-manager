@@ -2,7 +2,7 @@
 
 #include "gui_apache.h"
 #include "gui_mcp.h"
-#include "qrcodegen.hpp"
+#include "qr.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -368,13 +368,14 @@ void LogDialog::findWord(bool up) {
 }
 
 QPixmap qrPixmap(const QString &text, int size) {
-    using qrcodegen::QrCode;
-    QrCode qr = QrCode::encodeText(text.toUtf8().constData(), QrCode::Ecc::LOW);
-    const int border = 4, n = qr.getSize() + border * 2;
+    auto qr = qrModules(text);
+    const int border = 4, size0 = int(qr.size()), n = size0 + border * 2;
     QImage img(n, n, QImage::Format_RGB32);
-    for (int y = 0; y < n; ++y) {
-        for (int x = 0; x < n; ++x)
-            img.setPixel(x, y, qr.getModule(x - border, y - border) ? 0xFF000000 : 0xFFFFFFFF);
+    img.fill(0xFFFFFFFF);
+    for (int y = 0; y < size0; ++y) {
+        for (int x = 0; x < size0; ++x)
+            if (qr[y][x])
+                img.setPixel(x + border, y + border, 0xFF000000);
     }
     // 화소가 흐려지지 않게 정수배로 키움. Retina 에서도 또렷하게 세 배로 그려 줄여 보임
     int scaled = n * (size * 3 / n);

@@ -448,7 +448,8 @@ class QrCode final {
 	// Returns the number of 8-bit data (i.e. not error correction) codewords contained in any
 	// QR Code of the given version number and error correction level, with remainder bits discarded.
 	// This stateless pure function could be implemented as a (40*4)-cell lookup table.
-	private: static int getNumDataCodewords(int ver, Ecc ecl);
+	// HSM: segno 와 같은 채움을 하려고 공개로 바꿈(src/qr.cpp)
+	public: static int getNumDataCodewords(int ver, Ecc ecl);
 	
 	
 	// Returns a Reed-Solomon ECC generator polynomial for the given degree. This could be

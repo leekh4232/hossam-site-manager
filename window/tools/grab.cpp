@@ -33,7 +33,11 @@ int main(int argc, char *argv[]) {
     theme::apply(app);
     theme::restyle(app, dark);
 
+    // 넷째 인자로 화면 이름을 주면 그 화면만 띄워 뜸(예: share)
+    const QString only = argc > 4 ? QString(argv[4]) : QString();
     auto shot = [&](const QString &name, QWidget *w) {
+        if (!only.isEmpty() && name != only)
+            return;
         w->show();
         for (int i = 0; i < 5; ++i)
             app.processEvents();

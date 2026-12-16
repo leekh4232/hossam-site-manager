@@ -36,6 +36,7 @@ add_library(hsm_window_core STATIC
     src/gui.cpp src/gui.h
     src/gui_apache.cpp src/gui_apache.h
     src/gui_mcp.cpp src/gui_mcp.h
+    src/qr.cpp src/qr.h
     third_party/qrcodegen/qrcodegen.cpp)
 target_include_directories(hsm_window_core PUBLIC src third_party/qrcodegen)
 target_compile_definitions(hsm_window_core PUBLIC HSM_VERSION="${HSM_VERSION}" QT_NO_KEYWORDS)
@@ -69,4 +70,7 @@ if(HSM_GRAB)
     qt_add_executable(hsm_window_live tools/live.cpp)
     set_target_properties(hsm_window_live PROPERTIES OUTPUT_NAME hsm-window-live)
     target_link_libraries(hsm_window_live PRIVATE hsm_window_core)
+    qt_add_executable(hsm_window_qrcheck tools/qrcheck.cpp)
+    set_target_properties(hsm_window_qrcheck PROPERTIES OUTPUT_NAME hsm-window-qrcheck MACOSX_BUNDLE OFF)
+    target_link_libraries(hsm_window_qrcheck PRIVATE hsm_window_core)
 endif()
