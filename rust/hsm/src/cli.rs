@@ -1,35 +1,182 @@
-//! 명령줄 시작점. hsm/cli.py 대응.
+//! 명령줄 시작점. 인자가 없으면 관리 창을 엶. hsm/cli.py 대응.
 //!
-//! 지금은 run·help 만 있음. 나머지 명령(사이트 명령, mcp, manager, autostart, 인자 없음·--tray)은 묶음 B 몫
-#![allow(dead_code)]
+//! 도움말과 출력 글은 Python 판과 글자까지 같게 함.
 
-use crate::util::HsmError;
+use std::path::{Component, PathBuf};
 
-fn help() -> &'static str {
-    "hsm\n    관리 창을 엶(관리자가 꺼져 있으면 켬)\nhsm run\n    관리자(트레이 포함)를 이 프로세스로 띄움\n\n(Rust 판은 옮기는 중. 전체 도움말은 cli.py 의 _help 와 같게 만듦)"
+use serde_json::{Map, Value};
+
+use crate::util::{HsmError, Result};
+use crate::{client, tools};
+
+fn help() -> String {
+    let line = |t: &Value| {
+        let need: Vec<String> = tools::required(t).iter().map(|r| if *r == "id" { "<이름>".to_string() } else { format!("{r}=…") }).collect();
+        format!("hsm {} {}\n    {}", t["name"].as_str().unwrap_or(""), need.join(" "), t["description"].as_str().unwrap_or(""))
+    };
+    let lines: Vec<String> = tools::all().iter().map(line).collect();
+    let items: Vec<&str> = tools::properties(tools::get("update").expect("update 도구")).keys().skip(1).map(String::as_str).collect();
+    format!(
+        "hsm
+    관리 창을 엶(관리자가 꺼져 있으면 켬)
+hsm autostart on | off
+    로그인할 때 자동 시작을 켬 | 끔
+hsm manager start | stop
+    관리자를 켬 | 관리자와 모든 사이트를 끔
+hsm mcp
+    Claude Code·Codex 가 연결하는 MCP 서버
+
+사이트 명령(결과는 JSON)
+{}
+
+항목은 이름=값으로 씀. 예: hsm add blog kind=static dir=. port=8080 lan=true
+객체는 JSON 으로 씀.   예: hsm update blog 'tls={{\"cert\":\"/경로/cert.pem\",\"key\":\"/경로/key.pem\"}}'
+바꿀 수 있는 항목: {}",
+        lines.join("\n"),
+        items.join(", ")
+    )
 }
 
-fn run(args: &[String]) -> Result<i32, HsmError> {
-    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["run"] => {
-            crate::server::serve()?;
-            Ok(0)
+/// Python 의 os.path.abspath: 지금 폴더에 붙이고 . 과 .. 을 글자로만 정리함(링크를 따라가지 않음)
+fn abspath(value: &str) -> String {
+    let joined = std::env::current_dir().unwrap_or_default().join(value);
+    let mut out = PathBuf::new();
+    for c in joined.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if out.parent().is_some() {
+                    out.pop();
+                }
+            }
+            other => out.push(other),
         }
-        ["help" | "-h" | "--help"] => {
-            println!("{}", help());
-            Ok(0)
-        }
-        _ => Err(HsmError(format!("알 수 없는 명령: {}\n\n{}", args.join(" "), help()))),
     }
+    out.to_string_lossy().into_owned()
+}
+
+/// 이름=값 → 객체. 숫자·true·null·객체는 JSON 으로 읽고 나머지는 글자로 둠
+fn parse(args: &[String], props: &Map<String, Value>) -> Result<Map<String, Value>> {
+    let mut out = Map::new();
+    for (i, a) in args.iter().enumerate() {
+        let Some((k, v)) = a.split_once('=') else {
+            if i == 0 {
+                out.insert("id".into(), Value::String(a.clone()));
+                continue;
+            }
+            crate::bail!("알 수 없는 항목: {a}");
+        };
+        let Some(prop) = props.get(k) else { crate::bail!("알 수 없는 항목: {a}") };
+        let value = if prop["type"] == "string" {
+            Value::String(if k == "dir" { abspath(v) } else { v.to_string() })
+        } else {
+            serde_json::from_str(v).unwrap_or_else(|_| Value::String(v.to_string()))
+        };
+        out.insert(k.to_string(), value);
+    }
+    Ok(out)
+}
+
+fn site_command(name: &str, args: &[String]) -> Result<i32> {
+    let tool = tools::get(name).expect("부르는 쪽이 이름을 확인함");
+    let parsed = parse(args, tools::properties(tool))?;
+    let missing: Vec<&str> = tools::required(tool).into_iter().filter(|r| !parsed.contains_key(*r)).collect();
+    if !missing.is_empty() {
+        crate::bail!("필요한 항목: {}", missing.join(", "));
+    }
+    let r = client::call(name, &parsed)?;
+    if name == "logs" {
+        println!("{}", r.get("text").and_then(Value::as_str).unwrap_or(""));
+    } else {
+        println!("{}", tools::py_pretty(&r));
+    }
+    if name == "php_extension" && r.get("job").is_some() {
+        return follow_job();
+    }
+    Ok(i32::from(r.get("state").and_then(Value::as_str) == Some("error")))
+}
+
+/// 확장 설치가 끝날 때까지 기다리며 나온 글을 보여 줌
+fn follow_job() -> Result<i32> {
+    loop {
+        let job = client::post("php_job", &Map::new())?;
+        if job.get("running").and_then(Value::as_bool).unwrap_or(false) {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            continue;
+        }
+        println!("{}", job.get("log").and_then(Value::as_str).unwrap_or(""));
+        return Ok(if job.get("ok").and_then(Value::as_bool).unwrap_or(false) { 0 } else { 1 });
+    }
+}
+
+fn run(args: &[String]) -> Result<i32> {
+    if let Some(first) = args.first()
+        && tools::get(first).is_some()
+    {
+        return site_command(first, &args[1..]);
+    }
+    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        [] => client::spawn_window(&[])?,
+        // 옛 트레이 자동 시작 등록이 부르던 길. 트레이는 이제 관리자에 있어 관리자만 켬
+        ["--tray"] => client::start_up()?,
+        ["run"] => {
+            crate::autostart::remove_old_tray();
+            crate::server::serve()?;
+        }
+        ["mcp"] => crate::mcp::serve(),
+        ["manager", "start"] => {
+            client::start_up()?;
+            println!("관리자가 켜져 있음");
+        }
+        ["manager", "stop"] => {
+            client::shut_down()?;
+            println!("관리자와 모든 사이트를 끔");
+        }
+        ["autostart", value @ ("on" | "off")] => {
+            let on = *value == "on";
+            crate::autostart::set_enabled(on)?;
+            println!("{}", if on { "로그인할 때 자동으로 시작함" } else { "자동 시작을 끔. 관리자는 지금 켜져 있음" });
+        }
+        ["help" | "-h" | "--help"] => println!("{}", help()),
+        _ => crate::bail!("알 수 없는 명령: {}\n\n{}", args.join(" "), help()),
+    }
+    Ok(0)
 }
 
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(&args) {
         Ok(code) => code,
-        Err(e) => {
+        Err(HsmError(e)) => {
             eprintln!("{e}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_like_python() {
+        let props = tools::properties(tools::get("update").unwrap());
+        let args: Vec<String> = ["blog", "port=8080", "lan=true", "entry=app:main", "vars={\"A\":\"1\"}", "dataDir=data", "dir=/a/./b/../c"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let p = parse(&args, props).unwrap();
+        assert_eq!(Value::Object(p), serde_json::json!({"id": "blog", "port": 8080, "lan": true, "entry": "app:main", "vars": {"A": "1"}, "dataDir": "data", "dir": "/a/c"}));
+        assert_eq!(parse(&["a".into(), "b".into()], props).unwrap_err().0, "알 수 없는 항목: b");
+        assert_eq!(parse(&["nope=1".into()], props).unwrap_err().0, "알 수 없는 항목: nope=1");
+    }
+
+    #[test]
+    fn help_lists_every_tool() {
+        let h = help();
+        assert!(h.contains("hsm list \n    등록된 사이트와 상태"));
+        assert!(h.contains("hsm add <이름> kind=… dir=…\n"));
+        assert!(h.ends_with("바꿀 수 있는 항목: dir, port, lan, root, entry, dataDir, vars, reload, maxBodyMB, maxConcurrent, tls, ca"));
+        assert!(std::path::Path::new(&abspath("x")).is_absolute());
     }
 }
