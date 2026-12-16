@@ -25,6 +25,8 @@ sha2 = { version = "0.11.3", default-features = false }
 # ---- 묶음 B (명령·연결·트레이)
 
 # ---- 묶음 C (Apache·PHP)
+# httpd.conf·php.ini 를 Python 판과 같은 정규식으로 고침. 크기와 컴파일을 줄인 판(유니코드 표 없음)
+regex-lite = "0.1.9"
 
 
 [target.'cfg(target_os = "macos")'.dependencies]
