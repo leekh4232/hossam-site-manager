@@ -58,7 +58,6 @@ pub fn serve() -> util::Result<()> {
         }
     });
     on_signal();
-    remove_old_tray();
     std::thread::spawn(manager::start);
     // 끝내라는 요청을 받으면 사이트를 끄고 프로세스를 끝냄. 맥은 주 스레드가 트레이의 실행 고리에 있어 따로 기다림
     std::thread::spawn(|| {
@@ -67,7 +66,8 @@ pub fn serve() -> util::Result<()> {
         let _ = std::io::stdout().flush();
         std::process::exit(0);
     });
-    if std::env::var_os("HSM_NO_TRAY").is_some() || !has_screen() {
+    // 화면 세션이 없으면 tray::run 이 트레이 없이 기다림
+    if std::env::var_os("HSM_NO_TRAY").is_some() {
         wait_shutdown();
         std::thread::sleep(Duration::from_secs(60)); // 위 스레드가 끝낼 때까지 둠
         return Ok(());
@@ -202,46 +202,4 @@ fn on_signal() {
         1
     }
     unsafe { SetConsoleCtrlHandler(Some(handler), 1) };
-}
-
-/// 예전 판이 만든 트레이 자동 시작 등록을 지움. 이제 트레이는 이 프로세스가 띄움(PORTING.md 「정한 것」).
-/// 맥은 bootout 하면 그 트레이 앱이 꺼질 뿐이라 파일만 지움
-fn remove_old_tray() {
-    let suffix = if std::env::var_os("HSM_DATA_DIR").is_some() { format!("-{}", util::data_hash(8)) } else { String::new() };
-    if util::WIN {
-        let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-        let name = format!("hossam-site-manager{suffix}");
-        let _ = util::run(&["reg", "delete", key, "/v", &name, "/f"], None, &[], 10.0, None);
-    } else {
-        let file = util::home().join("Library/LaunchAgents").join(format!("io.github.leekh4232.hossam-site-manager{suffix}.tray.plist"));
-        let _ = std::fs::remove_file(file);
-    }
-}
-
-/// 화면에 로그인한 사용자 세션이 있는지. 없으면(SSH 로만 접속, 서비스) 트레이를 띄우지 않음
-#[cfg(target_os = "macos")]
-fn has_screen() -> bool {
-    #[link(name = "CoreGraphics", kind = "framework")]
-    unsafe extern "C" {
-        fn CGSessionCopyCurrentDictionary() -> *const std::ffi::c_void;
-    }
-    #[link(name = "CoreFoundation", kind = "framework")]
-    unsafe extern "C" {
-        fn CFRelease(cf: *const std::ffi::c_void);
-    }
-    let d = unsafe { CGSessionCopyCurrentDictionary() };
-    if d.is_null() {
-        return false;
-    }
-    unsafe { CFRelease(d) };
-    true
-}
-
-#[cfg(windows)]
-fn has_screen() -> bool {
-    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
-    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
-    let mut session = 0u32;
-    let ok = unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) };
-    ok == 0 || session != 0
 }

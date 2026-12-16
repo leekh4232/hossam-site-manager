@@ -66,7 +66,6 @@ pub(crate) fn file_name(p: &str) -> String {
     Path::new(p).file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-#[allow(dead_code)] // manager(묶음 A)가 부름
 /// os.path.normpath: .. 까지 풂
 pub(crate) fn normpath(s: &str) -> String {
     let sep = if WIN { "\\" } else { "/" };
@@ -280,50 +279,6 @@ fn backup_stamp() -> String {
     }
 }
 
-// ---- 묶음 A 가 채울 함수를 잠시 여기 둠. 묶음 A 가 끝나면 지우고 그쪽 함수를 부름
-
-/// proc.is_alive 와 같음. 묶음 A 의 crate::proc::is_alive 가 생기면 그것으로 바꿈
-fn is_alive(pid: i64) -> bool {
-    #[cfg(unix)]
-    {
-        unsafe extern "C" {
-            fn kill(pid: i32, sig: i32) -> i32;
-        }
-        let Ok(pid) = i32::try_from(pid) else { return false };
-        if unsafe { kill(pid, 0) } == 0 {
-            return true;
-        }
-        // EPERM(1): 있지만 다른 사용자의 프로세스
-        std::io::Error::last_os_error().raw_os_error() == Some(1)
-    }
-    #[cfg(not(unix))]
-    {
-        util::run(&["tasklist", "/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"], None, &[], 30.0, None).1.contains(&format!("\"{pid}\""))
-    }
-}
-
-/// util.is_port_free 와 같음. 묶음 A 의 crate::util::is_port_free 가 생기면 그것으로 바꿈.
-/// 주의: Windows 의 SO_EXCLUSIVEADDRUSE 는 std 로 줄 수 없어 빠져 있음
-fn is_port_free(port: u16) -> bool {
-    ["127.0.0.1", "0.0.0.0"].iter().all(|h| std::net::TcpListener::bind((*h, port)).is_ok())
-}
-
-/// tls.check_tls 중 파일 검사만. 묶음 A 의 crate::tls::check_tls 가 생기면 그것으로 바꿈(만료, 키 짝 검사가 그쪽에 있음)
-fn check_tls(cert: &str, key: &str) -> Result<()> {
-    for (what, p) in [("인증서", cert), ("키", key)] {
-        if !Path::new(p).is_file() {
-            crate::bail!("{what} 파일이 없음: {p}");
-        }
-    }
-    if !read(cert).unwrap_or_default().contains("-----BEGIN CERTIFICATE-----") {
-        crate::bail!("인증서를 읽지 못함(PEM 형식이어야 함): {cert}");
-    }
-    if !read(key).unwrap_or_default().contains("PRIVATE KEY-----") {
-        crate::bail!("키를 읽지 못함(암호 없는 PEM 이어야 함): {key}");
-    }
-    Ok(())
-}
-
 // ---- Apache 부르기
 
 /// 자동 시작으로 뜬 관리자의 PATH 에는 Homebrew 가 없을 수 있음
@@ -463,7 +418,7 @@ fn pid_file() -> Result<std::io::Result<String>> {
 }
 
 fn running_at(pid_file: &str) -> bool {
-    read(pid_file).ok().and_then(|t| t.trim_matches(py_space).parse::<i64>().ok()).is_some_and(is_alive)
+    read(pid_file).ok().and_then(|t| t.trim_matches(py_space).parse::<u32>().ok()).is_some_and(crate::proc::is_alive)
 }
 
 pub(crate) fn running() -> Result<bool> {
@@ -611,7 +566,6 @@ fn main_with_include() -> Result<Vec<(String, String)>> {
 
 // ---- PHP 사이트
 
-#[allow(dead_code)] // manager(묶음 A)가 부름
 fn port_open(port: u16) -> bool {
     std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_secs(1)).is_ok()
 }
@@ -632,7 +586,6 @@ pub(crate) fn php_module() -> Result<Option<String>> {
     Ok(None)
 }
 
-#[allow(dead_code)] // manager(묶음 A)가 부름
 fn env_value(v: &str) -> Result<String> {
     if v.contains('"') || v.contains("${") || v.ends_with('\\') {
         crate::bail!("PHP 사이트의 환경 변수 값에는 \" 와 ${{ 를 쓸 수 없음");
@@ -640,12 +593,10 @@ fn env_value(v: &str) -> Result<String> {
     Ok(format!("\"{v}\""))
 }
 
-#[allow(dead_code)] // manager(묶음 A)가 부름
 fn app_log(id: &str) -> String {
     join(&join(&join(&data(), "logs"), id), "app.log")
 }
 
-#[allow(dead_code)] // manager(묶음 A)가 부름
 fn sites_text(sites: &[Site]) -> Result<String> {
     let mut out = vec!["# Hossam Site Manager 가 다시 만드는 파일. 직접 고치면 지워짐".to_string()];
     for s in sites {
@@ -694,7 +645,6 @@ Listen 127.0.0.1:{port}
     Ok(out.join("\n") + "\n")
 }
 
-#[allow(dead_code)] // manager(묶음 A)가 부름
 /// 켜 둔 PHP 사이트만 Apache 가 열게 함. 바뀐 것이 없으면 Apache 를 부르지 않음. manager 가 부름
 pub fn apply_sites(sites: &[Site]) -> Result<()> {
     let conf = sites_conf();
@@ -720,7 +670,6 @@ pub fn apply_sites(sites: &[Site]) -> Result<()> {
     commit_locked(new)
 }
 
-#[allow(dead_code)] // manager(묶음 A)가 부름
 /// PHP 사이트의 상태와 문제 글. manager 의 목록이 부름
 pub fn site_state(s: &Site) -> (State, Option<String>) {
     if s.inner_port.is_some_and(port_open) {
@@ -885,7 +834,6 @@ pub(crate) fn vhosts(paths: &[String]) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-#[allow(dead_code)] // manager(묶음 A)가 부름
 struct Seen {
     at: Option<Instant>,
     stamp: Vec<(String, u128)>,
@@ -894,10 +842,8 @@ struct Seen {
     pid: String,
 }
 
-#[allow(dead_code)] // manager(묶음 A)가 부름
 static SEEN: Mutex<Seen> = Mutex::new(Seen { at: None, stamp: Vec::new(), paths: Vec::new(), vhosts: Vec::new(), pid: String::new() });
 
-#[allow(dead_code)] // manager(묶음 A)가 부름
 fn stamp(paths: &[String]) -> Vec<(String, u128)> {
     paths
         .iter()
@@ -909,7 +855,6 @@ fn stamp(paths: &[String]) -> Vec<(String, u128)> {
         .collect()
 }
 
-#[allow(dead_code)] // manager(묶음 A)가 부름
 /// 관리 창이 2초마다 묻는 가상 호스트 목록. Apache 가 없으면 None. 설정 파일이 바뀌거나 30초가 지났을 때만 다시 읽음. manager 의 list 가 부름
 pub fn listing() -> Option<Value> {
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
@@ -1002,7 +947,7 @@ fn tidy_ports(texts: &mut Texts, before: &BTreeSet<u64>) -> Result<()> {
     {
         let ours = &mut texts[oi].1;
         for port in used.difference(&all) {
-            if !before.contains(port) && !u16::try_from(*port).is_ok_and(is_port_free) {
+            if !before.contains(port) && !u16::try_from(*port).is_ok_and(util::is_port_free) {
                 crate::bail!("포트 {port} 를 다른 프로그램이 쓰고 있음");
             }
             ours.append(&format!("Listen {port}"));
@@ -1127,7 +1072,7 @@ fn op_vhost(args: &Map<String, Value>) -> Result<Value> {
     let _g = lock();
     let tls = cert.zip(key).map(|(c, k)| (py_str(c), py_str(k)));
     if let Some((cert, key)) = &tls {
-        check_tls(cert, key)?; // 짝이 맞지 않으면 Apache 가 검사는 통과시키고 켤 때 죽음
+        crate::tls::check_tls(cert, key)?; // 짝이 맞지 않으면 Apache 가 검사는 통과시키고 켤 때 죽음
         if !httpd(&["-t", "-D", "DUMP_MODULES"])?.1.contains("ssl_module") {
             crate::bail!("HTTPS 를 쓰려면 「모듈」에서 ssl_module 을 켬");
         }
@@ -1243,7 +1188,7 @@ fn op_apache_settings(args: &Map<String, Value>) -> Result<Value> {
         let old_listen: Vec<String> = old["listen"].as_array().into_iter().flatten().map(py_str).collect();
         for x in &uniq {
             let port: u64 = x.rsplit(':').next().unwrap_or("").parse().unwrap_or(u64::MAX);
-            if !old_listen.contains(x) && !before.contains(&port) && !u16::try_from(port).is_ok_and(is_port_free) {
+            if !old_listen.contains(x) && !before.contains(&port) && !u16::try_from(port).is_ok_and(util::is_port_free) {
                 crate::bail!("포트 {port} 를 다른 프로그램이 쓰고 있음");
             }
         }

@@ -160,6 +160,8 @@ impl super::Host for Menu {
             }
             SHUT_DOWN => {
                 if super::confirm("모두 끄기", "관리자와 모든 사이트를 끌까요?") {
+                    // 떠 있는 관리 창도 닫음(Python 판은 창과 트레이가 한 프로세스라 함께 끝났음)
+                    single::send(b"quit", 0.0);
                     server::request_shutdown();
                 }
             }

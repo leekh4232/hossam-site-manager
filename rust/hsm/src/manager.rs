@@ -14,29 +14,7 @@ use crate::tls::{check_tls, read_ca};
 use crate::util::{self, HsmError, Result, WIN, paths};
 use crate::{caddy, runtime, watch};
 
-/// 묶음 C 의 apache.rs 를 합치기 전까지 쓰는 대역. 합칠 때 이 mod 를 지우고 `use crate::apache as apache_link;` 로 바꿈.
-/// 함수 모양은 PORTING.md 「묶음 C」와 같음
-mod apache_link {
-    use crate::sites::{Site, State};
-    use crate::util::{HsmError, Result};
-    use serde_json::Value;
-
-    pub fn apply_sites(sites: &[Site]) -> Result<()> {
-        if sites.is_empty() { Ok(()) } else { Err(HsmError("Apache 연결은 아직 옮기는 중(묶음 C)".into())) }
-    }
-
-    pub fn site_state(_s: &Site) -> (State, Option<String>) {
-        (State::Error, Some("Apache 연결은 아직 옮기는 중(묶음 C)".into()))
-    }
-
-    pub fn listing() -> Option<Value> {
-        None
-    }
-
-    pub fn reload() -> Result<()> {
-        Ok(())
-    }
-}
+use crate::apache;
 
 const READY_SECONDS: u64 = 30;
 const AUTO_PORTS: std::ops::Range<u16> = 24000..25000;
@@ -163,7 +141,7 @@ fn apply(sites: &[Site], strict: bool) -> Result<()> {
         }
     }
     let php: Vec<Site> = good.iter().filter(|s| s.kind == Kind::Php).cloned().collect();
-    if let Err(e) = apache_link::apply_sites(&php) {
+    if let Err(e) = apache::apply_sites(&php) {
         if strict {
             return Err(e);
         }
@@ -269,7 +247,7 @@ fn view(s: &Site) -> Value {
         (state, message) = if s.is_static() {
             (State::Running, None)
         } else if s.kind == Kind::Php {
-            apache_link::site_state(s)
+            apache::site_state(s)
         } else if let Some(a) = &app {
             let st = a.st.lock().unwrap();
             (st.state, st.message.clone())
@@ -396,7 +374,8 @@ fn patched(s: &Map<String, Value>, args: &Map<String, Value>) -> Result<Map<Stri
 // ---- 명령. 모두 JSON 으로 바꿀 수 있는 값을 돌려줌
 
 fn op_list() -> Result<Value> {
-    Ok(json!({"version": crate::VERSION, "sites": sites().iter().map(view).collect::<Vec<_>>(), "apache": apache_link::listing()}))
+    // autostart: 트레이에서 바꾼 자동 시작을 창의 체크 상자가 따라가게 함(창의 NEEDS.md)
+    Ok(json!({"version": crate::VERSION, "sites": sites().iter().map(view).collect::<Vec<_>>(), "apache": apache::listing(), "autostart": crate::autostart::enabled()}))
 }
 
 /// 편집 화면용. 환경 변수 값까지 돌려줌
@@ -486,7 +465,7 @@ fn op_restart(id: &str) -> Result<Value> {
     stop_app(id);
     replace(&s)?;
     if s.kind == Kind::Php {
-        apache_link::reload()?;
+        apache::reload()?;
     }
     start_app(&s);
     Ok(view(&s))
@@ -591,30 +570,31 @@ fn site_call(name: &str, args: &Map<String, Value>) -> Option<Result<Value>> {
     })
 }
 
-/// 잠금 없이 부르는 명령(Python 의 _READ_ONLY)
-const READ_ONLY: &[&str] = &["list", "get", "logs", "share", "apache", "php_job"];
+/// 잠금 없이 부르는 사이트 명령(Python 의 _READ_ONLY 중 사이트 명령)
+const READ_ONLY: &[&str] = &["list", "get", "logs", "share"];
 
 /// 명령 하나를 처리함. 이름과 인자는 tools.rs 와 HTTP 규격(PORTING.md)을 따름.
-/// 사이트 명령은 여기서, 나머지는 각 모듈의 call 이 맡음. 모듈을 나눠 채우는 동안 이 함수를 고치지 않게 미리 이어 둠.
-/// 사이트·Apache·PHP 명령은 READ_ONLY 가 아니면 사이트를 바꾸는 잠금을 쥐고 부름(Python 의 OPS 와 _lock)
+/// 사이트 명령은 여기서, 나머지는 각 모듈의 call 이 맡음.
+/// 사이트를 바꾸는 명령은 사이트 잠금을 쥠. Apache·PHP 를 바꾸는 명령은 apache::lock() 이 막음(apply_sites 도 같은 잠금을 씀)
 pub fn call(name: &str, args: &Map<String, Value>) -> Result<Value> {
-    let locked = || (!READ_ONLY.contains(&name)).then(lock);
     if matches!(name, "list" | "get" | "add" | "update" | "remove" | "start" | "stop" | "restart" | "logs" | "share") {
         if let Some(why) = M.broken.lock().unwrap().clone() {
             return Err(HsmError(why));
         }
-        let _g = locked();
+        let _g = (!READ_ONLY.contains(&name)).then(lock);
         return site_call(name, args).unwrap();
     }
     type Call = fn(&str, &Map<String, Value>) -> Option<Result<Value>>;
-    for f in [crate::apache::call as Call, crate::php::call] {
-        let _g = locked();
-        if let Some(r) = f(name, args) {
-            return r;
-        }
-    }
-    let rest: [Call; 5] = [crate::detect::call, crate::editor::call, crate::autostart::call, crate::update::call, crate::mcp_setup::call];
-    rest.iter().find_map(|f| f(name, args)).unwrap_or_else(|| Err(HsmError(format!("없는 명령: {name}"))))
+    let modules: [Call; 7] = [
+        crate::apache::call,
+        crate::php::call,
+        crate::detect::call,
+        crate::editor::call,
+        crate::autostart::call,
+        crate::update::call,
+        crate::mcp_setup::call,
+    ];
+    modules.iter().find_map(|f| f(name, args)).unwrap_or_else(|| Err(HsmError(format!("없는 명령: {name}"))))
 }
 
 fn caddy_started(_pid: u32) {
