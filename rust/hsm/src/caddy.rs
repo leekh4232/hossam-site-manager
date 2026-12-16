@@ -1,0 +1,238 @@
+//! 바깥 요청을 받는 웹 서버 Caddy 의 내려받기, 설정, 제어. hsm/caddy.py 대응.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value, json};
+
+use crate::proc::{Spec, run_dir};
+use crate::sites::Site;
+use crate::tls::read_ca;
+use crate::util::{self, HsmError, Result, WIN, paths};
+
+pub const VERSION: &str = "2.11.9";
+pub const CA_PATH: &str = "/ca.crt";
+
+pub fn exe() -> PathBuf {
+    paths::bin().join(format!("caddy-{VERSION}{}", if WIN { ".exe" } else { "" }))
+}
+
+/// 유닉스 소켓 경로는 104바이트를 넘지 못함
+fn socket_path() -> String {
+    let path = run_dir().join("caddy.sock").to_string_lossy().into_owned();
+    if path.len() < 100 { path } else { format!("/tmp/hsm-{}.sock", &util::sha256_hex(path.as_bytes())[..12]) }
+}
+
+fn admin_listen() -> String {
+    // Windows 는 유닉스 소켓 대신 127.0.0.1 을 씀(Python 판과 같음)
+    if WIN { format!("tcp/127.0.0.1:{}", util::config().port as u32 + 1) } else { format!("unix/{}|0600", socket_path()) }
+}
+
+fn admin_once(method: &str, path: &str, body: Option<&str>, timeout: f64) -> std::io::Result<(u16, String)> {
+    let t = Some(Duration::from_secs_f64(timeout));
+    #[cfg(unix)]
+    if !WIN {
+        let mut s = std::os::unix::net::UnixStream::connect(socket_path())?;
+        s.set_read_timeout(t)?;
+        s.set_write_timeout(t)?;
+        return util::http_request(&mut s, method, path, body);
+    }
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], util::config().port + 1));
+    let mut s = std::net::TcpStream::connect_timeout(&addr, t.unwrap())?;
+    s.set_read_timeout(t)?;
+    util::http_request(&mut s, method, path, body)
+}
+
+fn admin(method: &str, path: &str, body: Option<&Value>, timeout: f64) -> std::io::Result<(u16, String)> {
+    let data = body.map(|b| b.to_string());
+    match admin_once(method, path, data.as_deref(), timeout) {
+        // 설정이 바뀐 직후 첫 요청이 끊길 수 있어 한 번만 다시 보냄. 같은 설정을 다시 보내도 안전함
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::UnexpectedEof) => {
+            admin_once(method, path, data.as_deref(), timeout)
+        }
+        r => r,
+    }
+}
+
+fn arch() -> &'static str {
+    if cfg!(target_arch = "aarch64") { "arm64" } else { "amd64" }
+}
+
+/// 공식 릴리스를 받아 SHA-512 를 확인함. 이미 있으면 받지 않음
+pub fn ensure() -> Result<()> {
+    let exe = exe();
+    if exe.exists() {
+        return Ok(());
+    }
+    let archive = format!("caddy_{VERSION}_{}_{}.{}", if WIN { "windows" } else { "mac" }, arch(), if WIN { "zip" } else { "tar.gz" });
+    let sums_name = format!("caddy_{VERSION}_checksums.txt");
+    let bin_dir = exe.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&bin_dir)?;
+    let tmp = bin_dir.join(format!("tmp-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp)?;
+    let result = (|| -> Result<()> {
+        for name in [&archive, &sums_name] {
+            // curl 은 맥과 Windows 10 이상에 들어 있고 운영체제의 인증서를 씀
+            let url = format!("https://github.com/caddyserver/caddy/releases/download/v{VERSION}/{name}");
+            let out = tmp.join(name).to_string_lossy().into_owned();
+            let (code, text) = util::run(&["curl", "-fsSL", "-o", &out, &url], None, &[], 300.0, None);
+            if code != 0 {
+                crate::bail!("Caddy 내려받기 실패: {}", text.trim());
+            }
+        }
+        let sums = std::fs::read_to_string(tmp.join(&sums_name))?;
+        let want = sums.lines().filter_map(|l| l.split_once(char::is_whitespace)).find(|(_, n)| n.trim() == archive).map(|(h, _)| h.trim().to_string());
+        let got = {
+            use sha2::{Digest, Sha512};
+            Sha512::digest(std::fs::read(tmp.join(&archive))?).iter().map(|b| format!("{b:02x}")).collect::<String>()
+        };
+        if want.as_deref() != Some(got.as_str()) {
+            crate::bail!("Caddy 체크섬이 맞지 않음: {archive}");
+        }
+        let binary = if WIN { "caddy.exe" } else { "caddy" };
+        let (code, text) = util::run(&["tar", "-xf", &tmp.join(&archive).to_string_lossy(), "-C", &tmp.to_string_lossy(), binary], None, &[], 60.0, None);
+        if code != 0 {
+            crate::bail!("Caddy 압축 풀기 실패: {}", text.trim());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(tmp.join(binary), std::fs::Permissions::from_mode(0o755))?;
+        }
+        std::fs::rename(tmp.join(binary), &exe)?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    result
+}
+
+pub fn spec() -> Result<Spec> {
+    let dir = run_dir();
+    std::fs::create_dir_all(&dir)?;
+    if !WIN {
+        let _ = std::fs::remove_file(socket_path()); // 소켓 파일이 남아 있으면 Caddy 가 열지 못함
+    }
+    let boot = dir.join("caddy.json");
+    util::write_json(&boot, &json!({"admin": {"listen": admin_listen()}}))?;
+    Ok(Spec {
+        command: vec![exe().to_string_lossy().into_owned(), "run".into(), "--config".into(), boot.to_string_lossy().into_owned()],
+        cwd: dir.to_string_lossy().into_owned(),
+        env: Vec::new(),
+        matcher: String::new(),
+    })
+}
+
+pub fn wait_ready() -> Result<()> {
+    let end = Instant::now() + Duration::from_secs(15);
+    loop {
+        if matches!(admin("GET", "/config/", None, 2.0), Ok((200, _))) {
+            return Ok(());
+        }
+        if Instant::now() > end {
+            crate::bail!("Caddy 가 15초 안에 뜨지 않음");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+pub fn request_stop() {
+    let _ = admin("POST", "/stop", None, 2.0);
+}
+
+/// 비밀번호는 명령줄이 아니라 표준 입력으로 넘겨 프로세스 목록에 남지 않게 함
+pub fn hash_password(plain: &str) -> Result<String> {
+    let exe = exe().to_string_lossy().into_owned();
+    let out = util::run(&[&exe, "hash-password", "--algorithm", "bcrypt", "--bcrypt-cost", "12"], None, &[], 30.0, Some(plain)).1;
+    // \$2[aby]\$\S+
+    for (i, _) in out.match_indices("$2") {
+        let rest = &out[i..];
+        if rest.len() > 3 && matches!(rest.as_bytes()[2], b'a' | b'b' | b'y') && rest.as_bytes()[3] == b'$' {
+            return Ok(rest.split_whitespace().next().unwrap_or("").to_string());
+        }
+    }
+    Err(HsmError("비밀번호 해시를 만들지 못함".into()))
+}
+
+pub fn access_log(site_id: &str) -> PathBuf {
+    paths::access_log(site_id)
+}
+
+/// 인증서 내용이 바뀌면 꼬리표도 달라져 Caddy 가 새 파일을 읽음
+fn tag(s: &Site) -> Result<String> {
+    let cert = &s.tls.as_ref().unwrap().cert;
+    Ok(format!("{}_{}", s.id, &util::sha256_hex(&std::fs::read(cert)?)[..12]))
+}
+
+pub fn build(sites: &[Site]) -> Result<Value> {
+    let (mut servers, mut logs, mut certs) = (Map::new(), Map::new(), Vec::new());
+    for s in sites {
+        let host = if s.lan { "0.0.0.0" } else { "127.0.0.1" };
+        let log = format!("site_{}", s.id);
+        logs.insert(
+            log.clone(),
+            json!({"writer": {"output": "file", "filename": access_log(&s.id).to_string_lossy(), "roll_size_mb": 5, "roll_keep": 2},
+                   "encoder": {"format": "json"}, "include": [format!("http.log.access.{log}")]}),
+        );
+        let mut handle = Vec::new();
+        if let Some(a) = &s.auth {
+            // 맨 앞에 두어 인증 없는 요청은 본문을 읽기 전에 401 로 끝냄
+            handle.push(json!({"handler": "authentication", "providers": {"http_basic": {
+                "accounts": [{"username": a.user, "password": a.hash}],
+                "hash": {"algorithm": "bcrypt"}, "hash_cache": {}, "realm": "restricted"}}}));
+        }
+        handle.push(json!({"handler": "request_body", "max_size": s.max_body_mb * 1024 * 1024}));
+        if s.is_static() {
+            handle.push(json!({"handler": "file_server", "root": s.site_root().to_string_lossy(), "hide": [".git", ".env*", ".DS_Store"]}));
+        } else {
+            handle.push(json!({"handler": "reverse_proxy", "upstreams": [{"dial": format!("127.0.0.1:{}", s.inner_port.unwrap_or(0)), "max_requests": s.max_concurrent}]}));
+        }
+        let mut server = json!({
+            "listen": [format!("{host}:{}", s.port)],
+            // 자동 발급은 쓰지 않음. 켜면 Caddy 가 자체 인증서를 sudo 로 설치하려 함
+            "automatic_https": {"disable": true},
+            "routes": [{"handle": handle}],
+            "logs": {"default_logger_name": log},
+        });
+        if let Some(t) = &s.tls {
+            let tag = tag(s)?;
+            certs.push(json!({"certificate": t.cert, "key": t.key, "tags": [tag]}));
+            server["tls_connection_policies"] = json!([{"certificate_selection": {"any_tag": [tag]}}]);
+            if let Some(ca) = &s.ca {
+                let pem = read_ca(&ca.cert, &t.cert, &t.key)?.0;
+                servers.insert(
+                    format!("{}_ca", s.id),
+                    json!({
+                        "listen": [format!("{host}:{}", ca.port)],
+                        "automatic_https": {"disable": true},
+                        "routes": [
+                            {"match": [{"path": [CA_PATH]}], "handle": [{"handler": "static_response", "status_code": 200, "body": pem,
+                                "headers": {"Content-Type": ["application/x-x509-ca-cert"], "Cache-Control": ["no-store"]}}]},
+                            {"handle": [{"handler": "static_response", "status_code": 404}]},
+                        ],
+                    }),
+                );
+            }
+        }
+        servers.insert(s.id.clone(), server);
+    }
+    let mut all_logs = Map::new();
+    all_logs.insert("default".into(), json!({"writer": {"output": "stderr"}, "level": "WARN", "exclude": ["http.log.access"]}));
+    all_logs.extend(logs);
+    let mut apps = json!({"http": {"servers": servers}});
+    if !certs.is_empty() {
+        apps["tls"] = json!({"certificates": {"load_files": certs}});
+    }
+    Ok(json!({"admin": {"listen": admin_listen()}, "logging": {"logs": all_logs}, "apps": apps}))
+}
+
+/// 실패하면 Caddy 가 이전 설정을 그대로 씀
+pub fn apply(sites: &[Site]) -> Result<()> {
+    let config = build(sites)?;
+    let (status, body) = admin("POST", "/load", Some(&config), 15.0)?;
+    if status != 200 {
+        let b: String = body.trim().chars().take(500).collect();
+        crate::bail!("웹 서버 설정을 적용하지 못함: {b}");
+    }
+    Ok(())
+}
+
