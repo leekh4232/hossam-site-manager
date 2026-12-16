@@ -45,3 +45,13 @@ GitHub Actions(`.github/workflows/build.yml`)는 push한 커밋 메시지에 `bu
 - 같은 시험은 최대 3번까지만 실행함. 3번 안에 결론이 나지 않으면 멈추고 본 것과 못 본 것을 그대로 적음
 - 실행 시험은 임시 `HSM_DATA_DIR`, 실제와 다른 포트로 격리함. 실제 데이터 폴더, 자동 시작 등록, hosts 파일은 쓰지 않음
 - 격리할 때 `CLAUDE_CONFIG_DIR`, `CODEX_HOME`을 지움. 남아 있으면 MCP 등록이 실제 설정에 씀
+
+## 수정사항 문서 반영
+
+> 앱 수정사항에 대해서 README.md와 앱 소개 웹 페이지, 블로그의 HossamApps 페이지에 내용을 반영할 것.
+
+이 저장소에서 세 곳은 아래와 같음
+
+- README.md: 저장소 맨 위의 `README.md`
+- 앱 소개 웹 페이지: https://hsm.hossam.kr/ , 원본은 이 저장소 `main` 가지의 `docs/` 폴더(GitHub Pages)
+- 블로그의 HossamApps 페이지: https://blog.hossam.kr/apps/ , 원본은 `hossam-blog` 저장소 `blog` 가지의 `_data/apps.yml`에 있는 「Hossam Site Manager」 카드와 카드 그림 `assets/img/apps/hossam-site-manager.jpg`
