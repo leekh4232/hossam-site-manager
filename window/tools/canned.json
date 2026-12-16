@@ -1,0 +1,302 @@
+{
+ "sites": [
+  {
+   "id": "web",
+   "kind": "static",
+   "dir": "/sites/web",
+   "port": 8003,
+   "state": "running",
+   "message": null,
+   "warnings": [],
+   "url": "http://127.0.0.1:8003/",
+   "lanUrl": "http://192.168.0.12:8003/",
+   "authUser": "me"
+  },
+  {
+   "id": "api",
+   "kind": "flask",
+   "dir": "/sites/api",
+   "port": 8003,
+   "state": "error",
+   "message": "포트 8003 을 다른 프로그램이 쓰고 있음",
+   "warnings": [
+    "requirements.txt 가 없어 패키지를 설치하지 않음"
+   ],
+   "url": "http://127.0.0.1:8003/",
+   "lanUrl": null,
+   "authUser": null
+  },
+  {
+   "id": "blog",
+   "kind": "php",
+   "dir": "/sites/blog",
+   "port": 8004,
+   "state": "stopped",
+   "message": null,
+   "warnings": [],
+   "url": "http://127.0.0.1:8004/",
+   "lanUrl": null,
+   "authUser": null
+  },
+  {
+   "id": "shop",
+   "kind": "express",
+   "dir": "/sites/shop",
+   "port": 8004,
+   "state": "installing",
+   "message": null,
+   "warnings": [],
+   "url": "http://127.0.0.1:8004/",
+   "lanUrl": null,
+   "authUser": null
+  }
+ ],
+ "hosts": {
+  "running": true,
+  "vhosts": [
+   {
+    "id": "1",
+    "managed": true,
+    "name": "shop.localhost",
+    "port": 80,
+    "root": "/w/shop",
+    "url": "http://shop.localhost/"
+   },
+   {
+    "id": "2",
+    "managed": false,
+    "name": "",
+    "port": 8080,
+    "root": null,
+    "url": "http://localhost:8080/"
+   }
+  ]
+ },
+ "detail": {
+  "id": "api",
+  "kind": "flask",
+  "dir": "/sites/api",
+  "port": 8003,
+  "state": "error",
+  "message": null,
+  "warnings": [],
+  "url": "http://127.0.0.1:8003/",
+  "lanUrl": null,
+  "authUser": "me",
+  "entry": "wsgi:app",
+  "dataDir": "data",
+  "reload": true,
+  "lan": true,
+  "maxBodyMB": 20,
+  "maxConcurrent": 30,
+  "vars": {
+   "ZED": "1",
+   "ALPHA": "two"
+  },
+  "_varsOrder": [
+   "ZED",
+   "ALPHA"
+  ],
+  "tls": {
+   "cert": "/c/cert.pem",
+   "key": "/c/key.pem"
+  },
+  "ca": {
+   "cert": "/c/ca.pem",
+   "port": 9900
+  }
+ },
+ "apache": {
+  "found": true,
+  "problem": null,
+  "conf": "/opt/homebrew/etc/httpd/httpd.conf",
+  "version": "2.4.62",
+  "running": true,
+  "settings": {
+   "listen": [
+    "80",
+    "127.0.0.1:8080"
+   ],
+   "serverName": "localhost:80",
+   "serverAdmin": "",
+   "documentRoot": "/w",
+   "directoryIndex": "index.php index.html",
+   "htaccess": true,
+   "indexes": false
+  },
+  "backup": "/data/backup",
+  "modules": [
+   {
+    "name": "rewrite_module",
+    "on": true
+   },
+   {
+    "name": "ssl_module",
+    "on": false
+   },
+   {
+    "name": "headers_module",
+    "on": true
+   },
+   {
+    "name": "alias_module",
+    "on": true
+   },
+   {
+    "name": "deflate_module",
+    "on": false
+   },
+   {
+    "name": "proxy_module",
+    "on": false
+   }
+  ],
+  "vhosts": [
+   {
+    "id": "1",
+    "file": "/etc/apache2/other/a.conf",
+    "managed": false,
+    "name": "a.test",
+    "aliases": [
+     "www.a.test"
+    ],
+    "port": 80,
+    "root": "/w",
+    "cert": "/c/a.pem",
+    "key": "/c/a.key",
+    "htaccess": true,
+    "indexes": false,
+    "url": "http://a.test/"
+   }
+  ],
+  "php": {
+   "found": true,
+   "module": "/opt/php/libphp.so",
+   "modules": [
+    "/opt/php/libphp.so",
+    "/opt/php83/libphp.so"
+   ],
+   "version": "8.3.4",
+   "ini": null,
+   "writes": "/opt/php/conf.d/hsm.ini",
+   "settings": {
+    "memory_limit": "128M",
+    "upload_max_filesize": "2M",
+    "post_max_size": "8M",
+    "max_execution_time": "30",
+    "max_file_uploads": "20",
+    "max_input_vars": "1000",
+    "session.gc_maxlifetime": "1440",
+    "date.timezone": "",
+    "display_errors": "On",
+    "log_errors": "On"
+   },
+   "extensions": [
+    {
+     "name": "redis",
+     "on": true,
+     "builtin": false,
+     "file": "/r"
+    },
+    {
+     "name": "opcache",
+     "on": false,
+     "builtin": false,
+     "file": "/o"
+    },
+    {
+     "name": "Core",
+     "on": true,
+     "builtin": true,
+     "file": null
+    },
+    {
+     "name": "date",
+     "on": true,
+     "builtin": true,
+     "file": null
+    },
+    {
+     "name": "json",
+     "on": true,
+     "builtin": true,
+     "file": null
+    },
+    {
+     "name": "pcre",
+     "on": true,
+     "builtin": true,
+     "file": null
+    },
+    {
+     "name": "mbstring",
+     "on": true,
+     "builtin": true,
+     "file": null
+    },
+    {
+     "name": "curl",
+     "on": true,
+     "builtin": true,
+     "file": null
+    }
+   ],
+   "job": {
+    "running": false,
+    "name": "redis",
+    "ok": true,
+    "log": "pecl install redis\nBuild process completed successfully"
+   }
+  }
+ },
+ "vhost": {
+  "id": "1",
+  "file": "/etc/apache2/other/a.conf",
+  "managed": false,
+  "name": "a.test",
+  "aliases": [
+   "www.a.test"
+  ],
+  "port": 80,
+  "root": "/w",
+  "cert": "/c/a.pem",
+  "key": "/c/a.key",
+  "htaccess": true,
+  "indexes": false,
+  "url": "http://a.test/"
+ },
+ "share": {
+  "url": "https://192.168.0.12:8003/",
+  "ca": {
+   "url": "http://192.168.0.12:9900/ca.pem",
+   "sha256": "AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB"
+  }
+ },
+ "release": {
+  "version": "0.6.0",
+  "notes": "## 바뀐 것\n\n- 관리 창을 C++ 로 옮김\n- 메모리를 **줄임**\n\n[자세히](https://example.com)",
+  "url": "",
+  "size": 0,
+  "sha256": ""
+ },
+ "log": "127.0.0.1 - - [16/Dec/2026:10:00:00 +0900] \"GET /page/0 HTTP/1.1\" 200 1000\n127.0.0.1 - - [16/Dec/2026:10:01:00 +0900] \"GET /page/1 HTTP/1.1\" 200 1001\n127.0.0.1 - - [16/Dec/2026:10:02:00 +0900] \"GET /page/2 HTTP/1.1\" 200 1002\n127.0.0.1 - - [16/Dec/2026:10:03:00 +0900] \"GET /page/3 HTTP/1.1\" 200 1003\n127.0.0.1 - - [16/Dec/2026:10:04:00 +0900] \"GET /page/4 HTTP/1.1\" 200 1004\n127.0.0.1 - - [16/Dec/2026:10:05:00 +0900] \"GET /page/5 HTTP/1.1\" 200 1005\n127.0.0.1 - - [16/Dec/2026:10:06:00 +0900] \"GET /page/6 HTTP/1.1\" 200 1006\n127.0.0.1 - - [16/Dec/2026:10:07:00 +0900] \"GET /page/7 HTTP/1.1\" 200 1007\n127.0.0.1 - - [16/Dec/2026:10:08:00 +0900] \"GET /page/8 HTTP/1.1\" 200 1008\n127.0.0.1 - - [16/Dec/2026:10:09:00 +0900] \"GET /page/9 HTTP/1.1\" 200 1009\n127.0.0.1 - - [16/Dec/2026:10:10:00 +0900] \"GET /page/10 HTTP/1.1\" 200 1010\n127.0.0.1 - - [16/Dec/2026:10:11:00 +0900] \"GET /page/11 HTTP/1.1\" 200 1011\n127.0.0.1 - - [16/Dec/2026:10:12:00 +0900] \"GET /page/12 HTTP/1.1\" 200 1012\n127.0.0.1 - - [16/Dec/2026:10:13:00 +0900] \"GET /page/13 HTTP/1.1\" 200 1013\n127.0.0.1 - - [16/Dec/2026:10:14:00 +0900] \"GET /page/14 HTTP/1.1\" 200 1014\n127.0.0.1 - - [16/Dec/2026:10:15:00 +0900] \"GET /page/15 HTTP/1.1\" 200 1015\n127.0.0.1 - - [16/Dec/2026:10:16:00 +0900] \"GET /page/16 HTTP/1.1\" 200 1016\n127.0.0.1 - - [16/Dec/2026:10:17:00 +0900] \"GET /page/17 HTTP/1.1\" 200 1017\n127.0.0.1 - - [16/Dec/2026:10:18:00 +0900] \"GET /page/18 HTTP/1.1\" 200 1018\n127.0.0.1 - - [16/Dec/2026:10:19:00 +0900] \"GET /page/19 HTTP/1.1\" 200 1019\n127.0.0.1 - - [16/Dec/2026:10:20:00 +0900] \"GET /page/20 HTTP/1.1\" 200 1020\n127.0.0.1 - - [16/Dec/2026:10:21:00 +0900] \"GET /page/21 HTTP/1.1\" 200 1021\n127.0.0.1 - - [16/Dec/2026:10:22:00 +0900] \"GET /page/22 HTTP/1.1\" 200 1022\n127.0.0.1 - - [16/Dec/2026:10:23:00 +0900] \"GET /page/23 HTTP/1.1\" 200 1023\n127.0.0.1 - - [16/Dec/2026:10:24:00 +0900] \"GET /page/24 HTTP/1.1\" 200 1024\n127.0.0.1 - - [16/Dec/2026:10:25:00 +0900] \"GET /page/25 HTTP/1.1\" 200 1025\n127.0.0.1 - - [16/Dec/2026:10:26:00 +0900] \"GET /page/26 HTTP/1.1\" 200 1026\n127.0.0.1 - - [16/Dec/2026:10:27:00 +0900] \"GET /page/27 HTTP/1.1\" 200 1027\n127.0.0.1 - - [16/Dec/2026:10:28:00 +0900] \"GET /page/28 HTTP/1.1\" 200 1028\n127.0.0.1 - - [16/Dec/2026:10:29:00 +0900] \"GET /page/29 HTTP/1.1\" 200 1029\n127.0.0.1 - - [16/Dec/2026:10:30:00 +0900] \"GET /page/30 HTTP/1.1\" 200 1030\n127.0.0.1 - - [16/Dec/2026:10:31:00 +0900] \"GET /page/31 HTTP/1.1\" 200 1031\n127.0.0.1 - - [16/Dec/2026:10:32:00 +0900] \"GET /page/32 HTTP/1.1\" 200 1032\n127.0.0.1 - - [16/Dec/2026:10:33:00 +0900] \"GET /page/33 HTTP/1.1\" 200 1033\n127.0.0.1 - - [16/Dec/2026:10:34:00 +0900] \"GET /page/34 HTTP/1.1\" 200 1034\n127.0.0.1 - - [16/Dec/2026:10:35:00 +0900] \"GET /page/35 HTTP/1.1\" 200 1035\n127.0.0.1 - - [16/Dec/2026:10:36:00 +0900] \"GET /page/36 HTTP/1.1\" 200 1036\n127.0.0.1 - - [16/Dec/2026:10:37:00 +0900] \"GET /page/37 HTTP/1.1\" 200 1037\n127.0.0.1 - - [16/Dec/2026:10:38:00 +0900] \"GET /page/38 HTTP/1.1\" 200 1038\n127.0.0.1 - - [16/Dec/2026:10:39:00 +0900] \"GET /page/39 HTTP/1.1\" 200 1039",
+ "mcp": [
+  {
+   "key": "claude",
+   "label": "Claude Code",
+   "exe": "/Users/me/.local/bin/claude",
+   "current": [
+    "/old/hsm",
+    "mcp"
+   ],
+   "error": ""
+  },
+  {
+   "key": "codex",
+   "label": "Codex",
+   "exe": null,
+   "current": null,
+   "error": ""
+  }
+ ]
+}

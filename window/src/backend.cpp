@@ -1,0 +1,357 @@
+#include "backend.h"
+
+#include "common.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QTcpSocket>
+#include <QThread>
+
+#ifdef Q_OS_WIN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
+namespace {
+QJsonObject readJson(const QString &path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(f.readAll()).object();
+}
+
+int port() {
+    QJsonValue v = readJson(Backend::dataDir() + "/config.json").value("port");
+    return v.isDouble() ? v.toInt() : 4480;
+}
+
+QString firstLine(const QString &text) {
+    for (const QString &line : text.split('\n')) {
+        if (!line.trimmed().isEmpty())
+            return line.trimmed();
+    }
+    return QStringLiteral("알 수 없는 오류");
+}
+
+// 최상위 객체에서 key 객체의 이름들을 적힌 차례대로. QJsonObject 는 이름 순으로 늘어놓아 환경 변수의 차례를 잃음
+QStringList keysInOrder(const QByteArray &raw, const QString &key) {
+    QStringList out;
+    int depth = 0, i = 0;
+    bool inside = false, expectKey = false;
+    auto readString = [&raw, &i]() {
+        QByteArray s;
+        for (++i; i < raw.size() && raw[i] != '"'; ++i) {
+            if (raw[i] == '\\')
+                s += raw[i++];
+            s += raw[i];
+        }
+        ++i;
+        return QJsonDocument::fromJson("[\"" + s + "\"]").array().at(0).toString();
+    };
+    while (i < raw.size()) {
+        char c = raw[i];
+        if (c == '"') {
+            QString s = readString();
+            int j = i;
+            while (j < raw.size() && QChar(raw[j]).isSpace())
+                ++j;
+            bool isKey = j < raw.size() && raw[j] == ':';
+            if (isKey && inside && depth == 2)
+                out << s;
+            if (isKey && depth == 1 && s == key) {
+                ++j;
+                while (j < raw.size() && QChar(raw[j]).isSpace())
+                    ++j;
+                expectKey = j < raw.size() && raw[j] == '{';
+            }
+            continue;
+        }
+        if (c == '{' || c == '[') {
+            ++depth;
+            if (expectKey && depth == 2 && c == '{') {
+                inside = true;
+                expectKey = false;
+            }
+        } else if (c == '}' || c == ']') {
+            if (inside && depth == 2)
+                return out;
+            --depth;
+        }
+        ++i;
+    }
+    return out;
+}
+
+// hsm 을 명령으로 부름. 실패하면 표준 오류의 글
+void runHsm(const QStringList &args) {
+    QProcess p;
+    p.setProgram(Backend::hsmPath());
+    p.setArguments(args);
+    p.setWorkingDirectory(QDir::tempPath());
+#ifdef Q_OS_WIN
+    // hsm.exe 는 콘솔용이라 그냥 띄우면 검은 창이 잠깐 뜸
+    p.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) { a->flags |= CREATE_NO_WINDOW; });
+#endif
+    p.start();
+    if (!p.waitForStarted())
+        throw HsmError(QStringLiteral("hsm 을 실행하지 못함: %1").arg(QDir::toNativeSeparators(Backend::hsmPath())));
+    p.waitForFinished(-1);
+    if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) {
+        QString err = QString::fromUtf8(p.readAllStandardError()).trimmed();
+        throw HsmError(err.isEmpty() ? firstLine(QString::fromUtf8(p.readAllStandardOutput())) : err);
+    }
+}
+
+void until(const std::function<bool()> &ok, int seconds, const QString &message) {
+    QElapsedTimer t;
+    t.start();
+    while (!ok()) {
+        if (t.elapsed() > seconds * 1000)
+            throw HsmError(message);
+        QThread::msleep(200);
+    }
+}
+
+QStringList strings(const QJsonValue &v) {
+    QStringList out;
+    for (const QJsonValue &x : v.toArray())
+        out << x.toString();
+    return out;
+}
+}
+
+QString Backend::dataDir() {
+    QString given = qEnvironmentVariable("HSM_DATA_DIR");
+    if (!given.isEmpty())
+        return QDir::cleanPath(given);
+#ifdef Q_OS_WIN
+    QString base = qEnvironmentVariable("APPDATA");
+    if (base.isEmpty())
+        base = QDir::homePath() + "/AppData/Roaming";
+    return QDir::cleanPath(base + "/hossam-site-manager");
+#else
+    return QDir::homePath() + "/Library/Application Support/hossam-site-manager";
+#endif
+}
+
+QString Backend::hsmPath() {
+    QString given = qEnvironmentVariable("HSM_EXE");
+    if (!given.isEmpty())
+        return given;
+#ifdef Q_OS_WIN
+    return QCoreApplication::applicationDirPath() + "/hsm.exe";
+#else
+    return QCoreApplication::applicationDirPath() + "/hsm";
+#endif
+}
+
+bool Backend::frozen() {
+    return qEnvironmentVariable("HSM_EXE").isEmpty() && QFileInfo(hsmPath()).isExecutable();
+}
+
+QJsonValue Backend::post(const QString &name, const QJsonObject &args, int timeout) {
+    QFile tokenFile(dataDir() + "/token");
+    QByteArray token = tokenFile.open(QIODevice::ReadOnly) ? tokenFile.readAll() : QByteArray();
+    QTcpSocket sock;
+    sock.connectToHost(QStringLiteral("127.0.0.1"), port());
+    // 방화벽 설정에 따라 닫힌 포트가 거절 대신 시간 초과로 끝나기도 함. 둘 다 꺼진 것으로 봄
+    if (!sock.waitForConnected(5000))
+        throw ConnectionError(sock.error() == QAbstractSocket::SocketTimeoutError ? QStringLiteral("관리자가 응답하지 않음")
+                                                                                  : sock.errorString());
+    QByteArray body = QJsonDocument(args).toJson(QJsonDocument::Compact);
+    QByteArray req = "POST /" + name.toUtf8() + " HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(port()) +
+                     "\r\nAuthorization: Bearer " + token + "\r\nContent-Type: application/json\r\nContent-Length: " +
+                     QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+    sock.write(req);
+    // 관리자는 답을 보낸 뒤 연결을 끊음
+    QByteArray raw;
+    QElapsedTimer t;
+    t.start();
+    const qint64 limit = qint64(timeout) * 1000;
+    while (t.elapsed() < limit) {
+        if (sock.bytesAvailable())
+            raw += sock.readAll();
+        int end = raw.indexOf("\r\n\r\n");
+        if (end >= 0) {
+            QByteArray head = raw.left(end).toLower();
+            int at = head.indexOf("content-length:");
+            if (at >= 0) {
+                int lineEnd = head.indexOf("\r\n", at);
+                qint64 size = head.mid(at + 15, (lineEnd < 0 ? head.size() : lineEnd) - at - 15).trimmed().toLongLong();
+                if (raw.size() - end - 4 >= size)
+                    break;
+            }
+        }
+        if (sock.state() != QAbstractSocket::ConnectedState && !sock.bytesAvailable())
+            break;
+        sock.waitForReadyRead(int(qMax<qint64>(1, qMin<qint64>(limit - t.elapsed(), 1000))));
+    }
+    raw += sock.readAll();
+    int end = raw.indexOf("\r\n\r\n");
+    if (end < 0 || !raw.startsWith("HTTP/"))
+        throw ConnectionError(QStringLiteral("관리자가 답하지 않고 연결을 끊음"));
+    int status = raw.mid(raw.indexOf(' ') + 1, 3).toInt();
+    QByteArray payload = raw.mid(end + 4);
+    QJsonParseError error;
+    QJsonDocument doc = QJsonDocument::fromJson(payload, &error);
+    if (error.error != QJsonParseError::NoError)
+        throw HsmError(QStringLiteral("포트 %1 를 다른 프로그램이 쓰고 있음").arg(port()));
+    QJsonValue value = doc.isArray() ? QJsonValue(doc.array()) : QJsonValue(doc.object());
+    if (status != 200)
+        throw HsmError(doc.object().value("error").toString());
+    if (name == "get" && value.isObject()) {
+        QJsonObject o = value.toObject();
+        o.insert("_varsOrder", QJsonArray::fromStringList(keysInOrder(payload, "vars")));
+        value = o;
+    }
+    return value;
+}
+
+bool Backend::isUp() {
+    try {
+        post("list");
+        return true;
+    } catch (const ConnectionError &) {
+        return false;
+    }
+}
+
+void Backend::startUp() {
+    // 자동 시작이 켜져 있으면 그것으로, 아니면 따로 띄움. hsm manager start 는 뜰 때까지 기다림
+    if (isUp())
+        return;
+    runHsm({"manager", "start"});
+    until([] {
+        try {
+            return isUp();
+        } catch (const HsmError &) {
+            return false;  // 첫 실행이라 토큰을 아직 만드는 중
+        }
+    }, 20, QStringLiteral("관리자가 뜨지 않음. %1 를 확인").arg(QDir::toNativeSeparators(dataDir() + "/logs/manager.log")));
+}
+
+void Backend::shutDown() {
+    runHsm({"manager", "stop"});
+}
+
+bool Backend::autostartEnabled() {
+    return post("autostart_state").toObject().value("enabled").toBool();
+}
+
+void Backend::setAutostart(bool on) {
+    // 관리자를 껐다 켜므로 관리자에게 묻지 않고 명령으로 부름
+    runHsm({"autostart", on ? "on" : "off"});
+}
+
+void Backend::openVscode(const QString &dir) {
+    post("open_vscode", {{"dir", dir}});
+}
+
+void Backend::openClaude(const QString &dir, const QString &id, bool fix) {
+    QJsonObject args{{"dir", dir}, {"id", id}};
+    if (fix)
+        args["fix"] = true;
+    post("open_claude", args);
+}
+
+QJsonObject Backend::detect(const QString &path) {
+    return post("detect", {{"path", path}}).toObject();
+}
+
+bool Backend::hostCheck(const QString &name) {
+    return post("host_check", {{"name", name}}).toObject().value("opens").toBool();
+}
+
+void Backend::hostAdd(const QString &name) {
+    post("host_add", {{"name", name}}, 190);
+}
+
+QList<PhpField> Backend::phpSchema() {
+    QJsonObject o = post("php_schema").toObject();
+    QString flag = o["flag"].toString();
+    QList<PhpField> out;
+    for (const QJsonValue &v : o["settings"].toArray()) {
+        QJsonObject s = v.toObject();
+        out << PhpField{s["name"].toString(), s["label"].toString(), s["default"].toString(), s["pattern"].toString() == flag};
+    }
+    return out;
+}
+
+std::optional<QStringList> Backend::mcpCommand() {
+    if (!frozen())
+        return std::nullopt;
+    return QStringList{QDir::toNativeSeparators(hsmPath()), "mcp"};
+}
+
+McpFound Backend::mcpTargets() {
+    QJsonObject o = post("mcp_targets").toObject();
+    McpFound found;
+    if (o["command"].isArray())
+        found.command = strings(o["command"]);
+    for (const QJsonValue &v : o["targets"].toArray()) {
+        QJsonObject x = v.toObject();
+        McpTarget t{x["key"].toString(), x["label"].toString(), x["exe"].toString(), std::nullopt, x["error"].toString()};
+        if (x["current"].isArray())
+            t.current = strings(x["current"]);
+        found.targets << t;
+    }
+    return found;
+}
+
+QStringList Backend::mcpRegister(const QStringList &keys) {
+    return strings(post("mcp_register", {{"keys", QJsonArray::fromStringList(keys)}}).toObject().value("errors"));
+}
+
+UpdateFound Backend::updateCheck(bool manual) {
+    QJsonObject o = post("update_check", {{"manual", manual}}).toObject();
+    UpdateFound found;
+    if (o["release"].isObject()) {
+        QJsonObject r = o["release"].toObject();
+        found.release = Release{r["version"].toString(), r["notes"].toString(), r["url"].toString(), qint64(r["size"].toDouble()),
+                                r["sha256"].toString()};
+    }
+    found.target = o["target"].toString();
+    return found;
+}
+
+void Backend::updateDownload(const QString &version) {
+    post("update_download", {{"version", version}});
+}
+
+UpdateJob Backend::updateJob() {
+    QJsonObject o = post("update_job").toObject();
+    UpdateJob j;
+    j.running = o["running"].toBool();
+    j.percent = o["percent"].toInt();
+    if (o["ok"].isBool())
+        j.ok = o["ok"].toBool();
+    j.error = o["error"].toString();
+    j.path = o["path"].toString();
+    return j;
+}
+
+void Backend::updateCancel() {
+    post("update_cancel");
+}
+
+void Backend::updateInstall(const QString &path) {
+    post("update_install", {{"path", path}, {"pid", double(QCoreApplication::applicationPid())}});
+}
+
+void Backend::updateSkip(const QString &version) {
+    post("update_skip", {{"version", version}});
+}
+
+QString Backend::updateError() {
+    return post("update_error").toObject().value("error").toString();
+}
+
+void Backend::trayShow() {
+    post("tray_show");
+}
