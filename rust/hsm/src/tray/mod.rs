@@ -92,7 +92,7 @@ fn headless() -> ! {
         std::thread::sleep(Duration::from_secs(5));
         if crate::autostart::enabled() && console_is_ours() && crate::autostart::waiting_in_gui() {
             eprintln!("화면에 로그인해 자동 시작의 관리자(트레이 포함)에게 넘김");
-            crate::server::request_shutdown();
+            crate::server::hand_off();
             return_forever();
         }
     }

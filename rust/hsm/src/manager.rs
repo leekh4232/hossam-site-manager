@@ -486,12 +486,37 @@ fn op_logs(id: &str, kind: Option<&Value>, lines: Option<&Value>) -> Result<Valu
         Some(Value::Bool(b)) => *b as i64,
         Some(v) => crate::bail!("int() argument must be a string, a bytes-like object or a real number, not '{v}'"),
     };
-    let text = std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-    let rows: Vec<&str> = text.lines().collect();
     let keep = n.clamp(1, 2000) as usize;
+    let text = tail(&path, keep);
+    let rows: Vec<&str> = text.lines().collect();
     let rows = &rows[rows.len().saturating_sub(keep)..];
     let out: Vec<String> = if kind == "access" { rows.iter().map(|l| access_line(l)).collect() } else { rows.iter().map(|l| l.to_string()).collect() };
     Ok(json!({"id": id, "kind": kind, "path": path.to_string_lossy(), "text": out.join("\n")}))
+}
+
+/// 파일 끝의 줄 keep 개 남짓. 로그는 계속 커지므로 통째로 읽지 않고 끝에서부터 64KB 씩 읽음
+fn tail(path: &Path, keep: usize) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else { return String::new() };
+    let mut end = f.seek(SeekFrom::End(0)).unwrap_or(0);
+    let mut buf: Vec<u8> = Vec::new();
+    // 마지막 줄 끝의 줄바꿈 하나는 줄로 세지 않으므로 keep 개보다 하나 더 찾음
+    while end > 0 && buf.iter().filter(|b| **b == b'\n').count() <= keep {
+        let start = end.saturating_sub(64 * 1024);
+        let mut chunk = vec![0u8; (end - start) as usize];
+        if f.seek(SeekFrom::Start(start)).is_err() || f.read_exact(&mut chunk).is_err() {
+            break;
+        }
+        chunk.extend_from_slice(&buf);
+        buf = chunk;
+        end = start;
+    }
+    if end > 0 {
+        // 맨 앞은 잘린 줄일 수 있어 버림
+        let cut = buf.iter().position(|b| *b == b'\n').map_or(0, |i| i + 1);
+        buf.drain(..cut);
+    }
+    String::from_utf8_lossy(&buf).into_owned()
 }
 
 fn access_line(line: &str) -> String {
@@ -726,6 +751,25 @@ mod tests {
         assert_eq!((out["entry"].as_str(), out["maxConcurrent"].as_i64(), out["lan"].as_bool()), (Some("wsgi:app"), Some(50), Some(false)));
         assert_eq!(patched(&base, json!({"innerPort": 1}).as_object().unwrap()).unwrap_err().0, "바꿀 수 없는 항목: innerPort");
         assert_eq!(patched(&base, json!({"auth": {"user": "me"}}).as_object().unwrap()).unwrap_err().0, "비밀번호가 필요함");
+    }
+
+    #[test]
+    fn tail_keeps_last_lines() {
+        let dir = std::env::temp_dir().join(format!("hsm-tail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.log");
+        let text: String = (0..30000).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(&path, &text).unwrap();
+        for keep in [1, 3, 2000] {
+            let want: Vec<&str> = text.lines().collect();
+            let got = tail(&path, keep);
+            let got: Vec<&str> = got.lines().collect();
+            assert_eq!(got[got.len() - keep..], want[want.len() - keep..]);
+        }
+        std::fs::write(&path, "a\nb").unwrap();
+        assert_eq!(tail(&path, 5), "a\nb");
+        assert_eq!(tail(&dir.join("none"), 5), "");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

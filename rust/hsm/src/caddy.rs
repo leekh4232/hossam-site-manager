@@ -83,8 +83,18 @@ pub fn ensure() -> Result<()> {
         let sums = std::fs::read_to_string(tmp.join(&sums_name))?;
         let want = sums.lines().filter_map(|l| l.split_once(char::is_whitespace)).find(|(_, n)| n.trim() == archive).map(|(h, _)| h.trim().to_string());
         let got = {
+            // 16MB 넘는 파일을 통째로 읽으면 해제한 뒤에도 malloc 이 그만큼 쥐고 있어 나눠 읽음
             use sha2::{Digest, Sha512};
-            Sha512::digest(std::fs::read(tmp.join(&archive))?).iter().map(|b| format!("{b:02x}")).collect::<String>()
+            use std::io::Read;
+            let (mut f, mut hash, mut buf) = (std::fs::File::open(tmp.join(&archive))?, Sha512::new(), vec![0u8; 1 << 16]);
+            loop {
+                let n = f.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                hash.update(&buf[..n]);
+            }
+            hash.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>()
         };
         if want.as_deref() != Some(got.as_str()) {
             crate::bail!("Caddy 체크섬이 맞지 않음: {archive}");

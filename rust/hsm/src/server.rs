@@ -19,6 +19,16 @@ const MAX_BODY: usize = 1_000_000;
 
 static DONE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 
+/// 끝낸 뒤 자동 시작 작업을 곧바로 실행함(화면 세션 밖 관리자의 넘김)
+static HAND_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 화면 세션 밖에서 뜬 관리자가 자동 시작의 관리자(트레이 포함)에게 넘길 때 부름. 사이트를 끈 뒤 끝냄.
+/// Windows 는 작업 스케줄러의 1분 반복을 기다리지 않게 끝내기 직전에 작업을 실행시킴
+pub fn hand_off() {
+    HAND_OFF.store(true, std::sync::atomic::Ordering::SeqCst);
+    request_shutdown();
+}
+
 /// 관리자를 끝내 달라고 알림(HTTP /shutdown, 트레이 「모두 끄고 종료」, 신호)
 pub fn request_shutdown() {
     *DONE.0.lock().unwrap() = true;
@@ -63,6 +73,9 @@ pub fn serve() -> util::Result<()> {
     std::thread::spawn(|| {
         wait_shutdown();
         manager::stop();
+        if HAND_OFF.load(std::sync::atomic::Ordering::SeqCst) {
+            crate::autostart::run_task_soon();
+        }
         let _ = std::io::stdout().flush();
         std::process::exit(0);
     });

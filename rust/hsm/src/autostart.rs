@@ -92,6 +92,24 @@ pub fn boot() -> Result<()> {
     Ok(())
 }
 
+/// Windows: 2초쯤 뒤 자동 시작 작업을 실행하는 떨어진 프로세스를 띄움. 이 프로세스가 끝나 포트를 놓은 뒤 새 관리자가 뜨게 함.
+/// 늦어져 새 관리자가 포트를 못 잡아도 작업의 1분 반복이 다시 부름. 맥은 launchd 가 곧바로 다시 띄우므로 할 일이 없음
+pub fn run_task_soon() {
+    if !WIN {
+        return;
+    }
+    let line = format!("ping -n 3 127.0.0.1 >nul & schtasks /Run /TN \"{}\"", task());
+    let mut cmd = std::process::Command::new("cmd");
+    cmd.args(["/d", "/c", &line]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP: 창 없이, 이 프로세스가 끝나도 남게
+        cmd.creation_flags(0x0800_0000 | 0x0000_0200);
+    }
+    let _ = cmd.spawn();
+}
+
 /// 관리자를 꺼도 다시 띄우지 않게 함. 맥은 이때 관리자도 꺼지고 다음 로그인 때 다시 켜짐
 pub fn pause() -> Result<()> {
     if !enabled() {
