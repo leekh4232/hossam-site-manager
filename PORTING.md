@@ -31,14 +31,17 @@ Python + PySide6 판을 「Rust 상주 프로세스 `hsm` + Qt 관리 창(C++)�
 - 아이콘이 메뉴 막대에 올라간 것은 손쉬운 사용 API 로 확인함(`status menu`, 툴팁 `Hossam Site Manager`, 36×24). 화면 캡처는 이 실행 환경에 화면 기록 권한이 없어 검게 나와 쓰지 못함
 - 사이트·Caddy·앱 관리가 채워지면 스레드와 자료가 늘어남. 묶음 A 가 끝날 때 같은 방법으로 다시 잼
 
-### 묶음 A 실측
+### 합친 hsm 실측
 
-- 2026-12-16, 맥(Apple Silicon), `rust/tests/manager_e2e.py` 로 `hsm run` 을 임시 HOME·임시 데이터 폴더·포트 4690, `HSM_NO_TRAY=1` 로 띄움. 값은 `hsm` 프로세스 하나(Caddy·Python·Node 자식은 뺌)
-- 사이트 없음(Caddy 가 뜬 뒤): `footprint -p` 19MB, RSS 24,848KB
-- 사이트 3개가 뜬 상태(정적 HTTPS+CA, Flask, Express): `footprint -p` 20MB(phys_footprint_peak 20MB), RSS 26,064KB
-- 시험 전체를 거친 첫 관리자의 `/usr/bin/time -l` `peak memory footprint`: 21,184,992 바이트. 같은 줄의 `maximum resident set size`(90MB)는 자식 프로세스까지 들어간 값이라 기준으로 쓰지 않음
-- 트레이를 켜면 AppKit 몫(시제품 실측 약 13MB)이 더해짐. 트레이를 켠 상태는 묶음 B 를 합친 뒤 잼
-- 실행 파일 크기: 1,152,976 바이트(release, LTO, strip. 시제품 489,872 에서 ring·관리자 코드만큼 늘어남)
+- 2026-12-16, 맥(Apple Silicon), `rust/tests/measure_memory.py` 로 잼. 트레이를 켠 `hsm run`(임시 HOME·임시 데이터 폴더·포트 4690)에 사이트 3개(정적, Flask, Express)를 띄우고 20초 둔 뒤 `footprint -v`, `vmmap --summary`, `heap` 으로 잼. 값은 `hsm` 프로세스 하나(Caddy·Python·Node 자식은 뺌)
+- 줄이기 전: 30MB(phys_footprint_peak 30MB). 항목별 dirty 는 Malloc Large 16.38MB, Malloc Small 7.80MB, `__DATA_DIRTY` 2.98MB, Malloc Metadata 1.52MB, `__DATA` 1.41MB, 쓰지 않은 dyld 공유 캐시 1.33MB, `__AUTH` 0.91MB, 스택 0.31MB
+- 원인: Caddy 를 처음 받을 때 체크섬을 내려고 압축 파일(약 16MB)을 통째로 읽음. 해제한 뒤에도 malloc 이 그 큰 블록을 쥐고 있어 Malloc Large 16MB 가 그대로 남음. 살아 있는 할당(`heap`)은 8.3MB 뿐이었음
+- 고친 것: 체크섬을 64KB 씩 나눠 읽음(`caddy::ensure`). 같은 까닭으로 `logs` 도 로그 파일을 통째로 읽지 않고 끝에서 64KB 씩 필요한 줄만 읽음(`manager::tail`)
+- 줄인 뒤: Caddy 를 처음 받는 실행(가장 나쁜 경우) 14MB(최고 15MB), Caddy 를 이미 받은 실행 14.0MB(최고 14.2MB). Malloc Large 0, Malloc Small 7.97MB, 스레드 13개
+- 남은 몫의 대부분은 AppKit(메뉴 막대 항목)임. 트레이 시제품만 띄웠을 때도 약 14MB 였음(위 「트레이 시제품 실측」). 사이트·Caddy·앱 관리 코드의 몫은 1MB 안팎
+- 끝낼 때 SIGTERM 을 보내 종료 코드 0, 사이트·Caddy 가 남지 않는 것도 함께 확인함(측정 3회 모두)
+- 실행 파일 크기: 1,550,800 바이트(release, LTO, strip). `ring` 판은 1,649,936 바이트
+- 트레이 없이(`HSM_NO_TRAY=1`) 사이트 3개를 띄운 값은 줄이기 전에 20MB 였음(그때도 Caddy 를 처음 받은 실행). 줄인 뒤에는 다시 재지 않음
 
 ## 도구
 
@@ -87,6 +90,14 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 
 - 실행 시험은 언제나 `HOME`·`HSM_DATA_DIR` 를 임시 폴더로 주고, 임시 `config.json` 에 실제와 다른 `port` 를 적음(기존 `tests/test_e2e.py` 가 `HSM_DATA_DIR` 와 포트 4590 으로 격리하는 방식과 같음)
 - 트레이 없이 띄우려면 `HSM_NO_TRAY=1`(시험용)
+- 격리해 실행할 때는 `env -u CLAUDE_CONFIG_DIR -u CODEX_HOME` 으로 두 변수를 지움. 남아 있으면 MCP 등록이 임시 HOME 이 아니라 그 경로(Orca 프로필 등)에 씀(묶음 B 의 첫 시험에서 실제로 등록했다가 지운 일이 있었음)
+- `HOME` 을 바꾸고 cargo 를 부르면 `RUSTUP_HOME`·`CARGO_HOME` 을 실제 경로로 줌
+- 자동 시작을 임시 HOME 으로 시험하면 launchd 가 띄운 관리자는 실제 HOME 을 써서 `autostart_state` 가 false 로 나옴(Python 판과 같은 한계)
+
+```sh
+python3 rust/tests/run_e2e.py rust/target/release/hsm          # tests/test_e2e.py 를 Rust 실행 파일로(포트 4690, MCP 포함)
+python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <이름>   # 트레이 + 사이트 3개의 상주 메모리
+```
 
 ## 구조
 
@@ -125,8 +136,9 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 | `serde`, `serde_json`(`preserve_order`) | JSON 전체 | 사실상 표준. `preserve_order` 로 sites.json 의 항목 순서를 지킴 |
 | `sha2`(기본 기능 끔) | 자동 시작·중복 실행 이름, Caddy 체크섬(SHA-512), 업데이트 해시 | 작고 순수 Rust |
 | `getrandom` | 관리자 토큰 | OS 난수만 부르는 작은 크레이트 |
-| `ring` | 인증서 서명 확인(RSA, ECDSA P-256·P-384, Ed25519), 개인 키에서 공개 키 계산(키 짝 확인) | 검증된 암호 구현 하나로 둘 다 됨. X.509·PEM 해석은 `tls.rs` 가 직접 함(필요한 항목만) |
-| `libc`(맥) | 프로세스 묶음 끝내기(`killpg`), 살아 있는지(`kill 0`), 신호 처리(`signal`, `pipe`) | 함수 선언만 있음 |
+| `rsa`(`pkcs1v15` 만), `p256`·`p384`(`ecdsa` 만), `ed25519-dalek`, `sha1`(기본 기능 모두 끔) | 인증서 서명 확인(RSA PKCS#1 v1.5 SHA-1·256·384·512, ECDSA P-256·P-384, Ed25519), Ed25519 개인 키에서 공개 키 계산(키 짝 확인) | 순수 Rust 라 C 빌드가 없어 맥에서 Windows 용 `cargo check` 가 됨. 처음 고른 `ring` 은 C 코드를 빌드해 맥에서 Windows 용 확인이 `assert.h` 없음으로 멈췄음. 바꾼 뒤 실행 파일이 약 99KB 작아졌고 상주 메모리는 같음(쉴 때 돌지 않음). X.509·PEM 해석은 `tls.rs` 가 직접 함 |
+| `regex-lite` | 묶음 C: httpd.conf·php.ini 를 Python 과 같은 정규식으로 고침 | 유니코드 표 없는 작은 판. `\w`·`\s`·`\d` 가 ASCII 만 봄 |
+| `libc`(유닉스) | 프로세스 묶음 끝내기(`killpg`), 살아 있는지(`kill 0`), 신호 처리(`signal`, `pipe`) | 함수 선언만 있음 |
 | `objc2`, `objc2-foundation`, `objc2-app-kit`(맥) | 트레이 | 필요한 클래스만 기능으로 켬. 기본 기능은 꺼서 다른 프레임워크를 끌어오지 않음 |
 | `windows-sys`(Windows) | 트레이, 이후 Windows API | 함수 선언만 있는 얇은 바인딩 |
 
@@ -142,8 +154,7 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 
 - 묶음마다 `rust/hsm/Cargo.toml` 의 자기 칸(`# ---- 묶음 A` 등)에만 적어 합칠 때 줄이 겹치지 않게 함
 - 이 표에 한 줄을 더하고 release 크기와 `peak memory footprint` 변화를 적음
-- 인증서 검사(`tls.rs`)는 `ring` 하나로 정함. DER 해석은 직접 해서 `x509-parser`·`rustls-webpki` 를 넣지 않음
-- `ring` 은 C 코드를 빌드하므로 맥에서 `cargo check --target x86_64-pc-windows-msvc` 가 `assert.h` 를 찾지 못해 멈춤. Windows 확인은 Windows 컴퓨터나 CI(windows-latest)에서 함
+- C 코드를 빌드하는 크레이트는 넣지 않음. 맥에서 Windows 용 `cargo check` 가 멈춤
 
 ## 모듈 대응
 
@@ -152,36 +163,36 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 | Python | Rust | 상태 | 묶음 |
 |---|---|---|---|
 | `__init__.py`(`__version__`) | `main.rs` 의 `VERSION`(`Cargo.toml` 의 version) | 됨 | - |
-| `__main__.py`, `cli.py` | `main.rs`, `cli.rs` | `run`·`help` 만 | B |
+| `__main__.py`, `cli.py` | `main.rs`, `cli.rs` | 됨 | B |
 | `util.py` | `util.rs` | 됨(`ensure_data_dir`, `is_port_free`, `lan_host`, `which`, 로컬 HTTP 요청 `http_request` 더함) | A |
 | `sites.py` | `sites.rs` | 됨(`check_site` 는 Python 과 같은 순서·문구. `Site::to_map`·`from_map`, `normpath` 더함) | A |
-| `server.py` | `server.rs` | 됨(신호 처리, 옛 트레이 등록 지우기, 화면 세션 확인 포함). `SetDllDirectoryW` 는 PyInstaller 묶음 때문이라 옮기지 않음 | A |
-| `manager.py` | `manager.rs` | 됨. Apache 는 묶음 C 를 합칠 때까지 대역(`apache_link`) | A |
+| `server.py` | `server.rs` | 됨(SIGTERM·SIGINT 는 `request_shutdown`). `SetDllDirectoryW` 는 PyInstaller 묶음 때문이라 옮기지 않음 | A |
+| `manager.py` | `manager.rs` | 됨 | A |
 | `proc.py` | `proc.rs` | 됨 | A |
 | `runtime.py` | `runtime.rs` | 됨 | A |
 | `caddy.py` | `caddy.rs` | 됨 | A |
-| `tls.py` | `tls.rs` | 됨(Python 의 `cryptography` 대신 DER 직접 해석 + `ring`) | A |
+| `tls.py` | `tls.rs` | 됨(Python 의 `cryptography` 대신 DER 직접 해석 + RustCrypto) | A |
 | `watch.py` | `watch.rs` | 됨 | A |
-| `client.py` | `client.rs` | 관리 창 띄우기만 | B |
-| `tools.py` | `tools.rs` | 빈 뼈대 | B |
-| `mcp.py` | `mcp.rs` | 빈 뼈대 | B |
-| `mcp_setup.py` | `mcp_setup.rs` | 빈 뼈대 | B |
-| `autostart.py` | `autostart.rs` | 빈 뼈대 | B |
-| `single.py` | `single.rs` | 빈 뼈대 | B |
-| `update.py` | `update.rs` | 빈 뼈대 | B |
-| `editor.py` | `editor.rs` | 빈 뼈대 | B |
-| `gui.py` 의 트레이 | `tray/mod.rs`, `tray/menu.rs`, `tray/mac.rs`, `tray/windows.rs` | 시제품(아래 「트레이」) | B |
-| `apache.py` | `apache.rs` | 빈 뼈대 | C |
-| `httpdconf.py` | `httpdconf.rs` | 빈 뼈대 | C |
-| `php.py` | `php.rs` | 빈 뼈대 | C |
-| `detect.py` | `detect.rs` | 빈 뼈대 | C |
+| `client.py` | `client.rs` | 됨 | B |
+| `tools.py` | `tools.rs` | 됨 | B |
+| `mcp.py` | `mcp.rs` | 됨 | B |
+| `mcp_setup.py` | `mcp_setup.rs` | 됨 | B |
+| `autostart.py` | `autostart.rs` | 됨(옛 트레이 등록 지우기 포함) | B |
+| `single.py` | `single.rs` | 됨 | B |
+| `update.py` | `update.rs` | 됨 | B |
+| `editor.py` | `editor.rs` | 됨 | B |
+| `gui.py` 의 트레이 | `tray/mod.rs`, `tray/menu.rs`, `tray/mac.rs`, `tray/windows.rs` | 됨(아래 「트레이」. 화면 세션 확인 포함) | B |
+| `apache.py` | `apache.rs` | 됨 | C |
+| `httpdconf.py` | `httpdconf.rs` | 됨 | C |
+| `php.py` | `php.rs` | 됨 | C |
+| `detect.py` | `detect.rs` | 됨 | C |
 | `gui.py`(창), `gui_apache.py`, `gui_mcp.py`, `theme.py` | `window/`(C++) | 다른 워커 | - |
 
 ### 명령 연결 방식
 
 - `manager::call(name, args)` 가 사이트 명령을 먼저 보고, 나머지는 `apache`, `php`, `detect`, `editor`, `autostart`, `update`, `mcp_setup` 의 `call` 에 차례로 물음
 - 각 모듈의 `call` 은 맡은 이름이면 `Some(결과)`, 아니면 `None`. 이미 연결해 두어 `manager.rs` 를 여러 묶음이 함께 고치지 않음
-- 읽기만 하는 명령과 바꾸는 명령의 잠금(Python 의 `_READ_ONLY`, `_lock`)은 각 모듈이 맡음. 사이트 명령의 잠금은 `manager.rs`
+- 잠금: 사이트를 바꾸는 명령은 `manager.rs` 의 사이트 잠금(`list`·`get`·`logs`·`share` 는 잠그지 않음). Apache·PHP 를 바꾸는 명령은 `apache::lock()` 이 막고, 사이트 목록을 Apache 에 넘기는 `apply_sites` 도 같은 잠금을 씀. 그래서 manager 는 Apache·PHP 명령에 사이트 잠금을 쥐지 않음(쥐면 `host_add` 가 비밀번호를 기다리는 최대 190초 동안 사이트 명령이 막힘). 잡는 차례는 늘 사이트 잠금 → Apache 잠금
 
 ## 기능 대조표
 
@@ -245,18 +256,18 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 
 | 동작 | Python | Rust | 상태 |
 |---|---|---|---|
-| 아이콘 | `icon.png`, 문제가 있으면 오른쪽 아래 빨간 점(#e5534b) | `tray/mac.rs` `icons()` | 맥 됨, Windows 빨간 점 남음 |
+| 아이콘 | `icon.png`, 문제가 있으면 오른쪽 아래 빨간 점(#e5534b) | `tray/mac.rs` `icons()`, `tray/windows.rs` | 됨(Windows 는 아이콘 픽셀 오른쪽 아래 1/4 에 원) |
 | 툴팁 | `Hossam Site Manager`, 문제 있으면 줄을 바꿔 「문제 있음: a, b」 | `menu.rs` `badge()` | 됨 |
 | 상태 갱신 | 창이 보이면 2초, 아니면 5초마다 `list` | 2초마다 같은 프로세스의 `manager::call("list")` | 됨 |
 | 메뉴 맨 위 | 「관리 창 열기」, 구분선 | `menu.rs` | 됨(창 실행 파일을 띄움) |
-| 사이트 하위 메뉴 | 「이름 · 상태」. 중지됨: 시작 / 그 밖: 브라우저로 열기(실행 중일 때만), 재시작, 중지 / 구분선 / VS Code로 열기, Claude Code로 열기 / 문제 있음: Claude에게 맡기기 | `menu.rs` | 메뉴 됨. 시작·재시작·중지·브라우저 됨. 편집기 열기는 `editor.rs` 몫 |
+| 사이트 하위 메뉴 | 「이름 · 상태」. 중지됨: 시작 / 그 밖: 브라우저로 열기(실행 중일 때만), 재시작, 중지 / 구분선 / VS Code로 열기, Claude Code로 열기 / 문제 있음: Claude에게 맡기기 | `menu.rs` | 됨 |
 | 가상 호스트 하위 메뉴 | 「이름(없으면 (이름 없음)) · 실행 중\|중지됨」. 브라우저로 열기 또는 Apache 시작, 문서 폴더가 있으면 편집기 둘 | `menu.rs` | 메뉴 됨 |
 | 빈 목록 | 「등록한 사이트 없음」 또는 「관리자를 켜는 중」(누를 수 없음) | `menu.rs` | 됨 |
-| 아래쪽 | 로그인할 때 자동 시작(체크), 업데이트 확인, 구분선, 앱 종료 (사이트는 계속 열림), 모두 끄고 종료 | `menu.rs` | 메뉴 됨. 자동 시작은 `autostart.rs` 몫 |
-| 모두 끄고 종료 | 「관리자와 모든 사이트를 끌까요?」 물은 뒤 `shut_down` | `menu.rs` + `tray::confirm`(맥 NSAlert, Windows MessageBoxW) | 됨 |
+| 아래쪽 | 로그인할 때 자동 시작(체크), 업데이트 확인, 구분선, 앱 종료 (사이트는 계속 열림), 모두 끄고 종료 | `menu.rs` | 됨. 자동 시작 체크는 `autostart::enabled()`, 누르면 떨어진 프로세스(`hsm autostart on\|off`)에 맡김. 업데이트 확인은 창을 `--check-update` 로 띄움 |
+| 모두 끄고 종료 | 「관리자와 모든 사이트를 끌까요?」 물은 뒤 `shut_down` | `menu.rs` + `tray::confirm`(맥 NSAlert, Windows MessageBoxW) | 됨. 떠 있는 관리 창에도 `quit` 을 보냄 |
 | 관리자 꺼짐 알림 | 「관리자가 꺼졌습니다」 알림, 「관리자가 꺼져 있음 · 다시 켜기」 항목 | 없앰 | 트레이와 관리자가 한 프로세스라 생기지 않음 |
-| 사이트 문제 알림 | 새로 문제가 생긴 사이트를 한 번 알림. 알림 센터에 남김. 누르면 창을 엶 | `tray` | 남음. 맥은 `UNUserNotificationCenter`(묶음 안 실행 파일이라 번들 ID 를 씀, 확인 필요), Windows 는 `NIF_INFO` 풍선 |
-| 동작 실패 알림 | 창이 안 보이면 알림으로 실패 글 | `tray` | 남음(위와 같은 길) |
+| 사이트 문제 알림 | 새로 문제가 생긴 사이트를 한 번 알림. 알림 센터에 남김. 누르면 창을 엶 | `tray` | 됨. 관리 창이 맨 앞이면 보내지 않음(맥 NSWorkspace, Windows 는 앞 창의 실행 파일 이름). 맥은 `UNUserNotificationCenter`(묶음 밖 빌드에서는 보내지 않고 표준 오류에 적음, 묶은 뒤 확인 필요), Windows 는 `NIF_INFO` 풍선, 누르면 창을 엶 |
+| 동작 실패 알림 | 창이 안 보이면 알림으로 실패 글 | `tray` | 됨. 트레이에서 한 동작의 실패는 창이 보여도 늘 알림으로 보임(창은 트레이 동작의 실패를 모름) |
 | 아이콘 왼쪽 단추 | Windows 만 창을 엶. 맥은 메뉴 | `tray/windows.rs` | 됨 |
 | Dock | 창이 없으면 Dock 에서 빠짐 | `NSApplicationActivationPolicyAccessory` | 됨. 창 프로세스의 Dock 표시는 창 워커 몫 |
 
@@ -264,7 +275,7 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 
 - 맥: `~/Library/LaunchAgents/io.github.leekh4232.hossam-site-manager[-<sha8>].plist`, `ProgramArguments` 는 `[<hsm>, run]`, `KeepAlive`, `ThrottleInterval 5`, `ExitTimeOut 30`, 로그는 `manager.log`. 이름 뒤의 `-<sha8>` 은 `HSM_DATA_DIR` 를 줄 때만(데이터 폴더 경로의 SHA-256 앞 8자, `util::data_hash(8)`)
 - Windows: 작업 스케줄러 `\hossam-site-manager\manager[-<sha8>]`, XML 은 `<데이터 폴더>\run\task.xml`(UTF-16), 로그온 + 1분 반복, `IgnoreNew`
-- 트레이가 관리자에 들어오므로 트레이용 등록(맥 `….tray.plist`, Windows Run 키 `hossam-site-manager[-<sha8>]`)은 새로 만들지 않음. 켜거나 끌 때 옛 등록이 있으면 지움(「정할 것」 참고)
+- 트레이가 관리자에 들어오므로 트레이용 등록(맥 `….tray.plist`, Windows Run 키 `hossam-site-manager[-<sha8>]`)은 새로 만들지 않음. `hsm run` 이 뜰 때와 켜거나 끌 때 옛 등록이 있으면 지움(`autostart::remove_old_tray`)
 - `set_enabled` 는 관리자를 끄고 다시 켬. 트레이(관리자 안)에서 누르면 자기 자신을 끄게 되므로 `hsm autostart on|off` 를 따로 떨어진 프로세스로 띄워 맡김
 - `pause`(관리자를 끌 때 launchd 가 다시 띄우지 않게 bootout)와 `boot` 도 그대로 옮김
 
@@ -304,8 +315,8 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 
 | 창의 동작 | 경로 | 인자 | 답 |
 |---|---|---|---|
-| 목록(2초마다) | `list` | `{}` | `{version, sites: [사이트 보기], apache: null 또는 {running, vhosts, …}}` |
-| 편집 화면 열기 | `get` | `{id}` | 사이트 보기 + `vars`(값까지) |
+| 목록(2초마다) | `list` | `{}` | `{version, sites: [사이트 보기], apache: null 또는 {running, vhosts, …}, autostart: bool}`. `autostart` 는 트레이에서 바꾼 자동 시작을 창의 체크 상자가 따라가게 함 |
+| 편집 화면 열기 | `get` | `{id}` | 사이트 보기 + `vars`(값까지, sites.json 에 적힌 차례) |
 | 사이트 추가·저장 | `add`·`update` | 사이트 항목 | 사이트 보기 |
 | 사이트 지우기 | `remove` | `{id}` | `{removed}` |
 | 시작·중지·재시작 | `start`·`stop`·`restart` | `{id}` | 사이트 보기 |
@@ -328,6 +339,7 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 | 하던 일 | 대신할 것 | 인자 | 답 |
 |---|---|---|---|
 | `autostart.enabled()` | **`autostart_state`** | `{}` | `{enabled: bool}` |
+| 창이 뜰 때 | **`tray_show`**(`autostart::call`) | `{}` | `{tray: bool}`. 「앱 종료」로 내린 트레이 아이콘을 다시 올림. 트레이가 없는 관리자(화면 세션 밖, `HSM_NO_TRAY`)면 `false` |
 | `autostart.set_enabled(on)` | `hsm autostart on\|off` 실행 | - | 종료 코드, 표준 출력의 안내 글. 관리자가 다시 뜨므로 그동안 HTTP 가 몇 초 끊김 |
 | `editor.open_vscode(dir)` | **`open_vscode`** | `{dir}` | `{}` 또는 400 |
 | `editor.open_claude(dir, id)` | **`open_claude`** | `{dir, id}` | `{}` 또는 400 |
@@ -352,8 +364,9 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 
 - 인자 없음: 창을 엶
 - `--tray`: 옛 트레이 자동 시작 등록이 남은 컴퓨터가 부름. 창을 띄우지 않고 `hsm manager start` 만 한 뒤 끝냄
-- **`--check-update`**: 트레이 「업데이트 확인」이 씀. 창을 열고 바로 직접 확인(`manual: true`)을 함
+- **`--check-update`**: 트레이 「업데이트 확인」이 씀. 창을 열고 바로 직접 확인(`manual: true`)을 함. 창이 이미 떠 있으면 새로 뜬 창이 떠 있는 창에 `check-update` 를 보내고 끝남(창 쪽에서 함). 그래서 hsm 은 늘 `--check-update` 로 창을 띄움
 - 이미 떠 있으면 그 창에 알리고 끝냄(지금과 같음)
+- 중복 실행 소켓의 말: `open`(앞으로), `quit`(닫고 끝냄), `check-update`(앞으로 가져와 업데이트 확인)
 
 ## 모듈 묶음
 
@@ -365,16 +378,14 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 - 분량: 약 1,380줄(manager 464, caddy 180, proc 168, util 152, runtime 131, sites 100, server 88, tls 69, watch 28)
 - 핵심: 사이트 명령 10개, Caddy 내려받기·설정·관리 API, 자식 프로세스(5분 안 5번 종료면 멈춤, 남은 프로세스 정리), Flask 가상 환경·npm 설치, 코드 바뀜 감시, 신호 처리
 - 끝나면 `tests/test_e2e.py` 와 같은 순서로 실제 사이트를 띄워 확인하고 상주 메모리를 다시 잼
-- 상태: 끝남(2026-12-16). `python3 rust/tests/manager_e2e.py rust/target/release/hsm` 이 `test_e2e.py` 의 순서를 HTTP 로 따라 함(CLI 가 묶음 B 라 「켜는 명령 뒤 45초까지 기다림」만 흉내냄, `test_mcp` 는 뺌). 11단계 모두 통과
-- Python 과 다른 점: `sites.json` 을 읽지 못하면 사이트 명령을 모두 그 까닭으로 거절함(Python 은 빈 목록으로 시작해, 사이트를 하나 더하면 망가진 파일을 덮어씀)
-- 묶음 B 를 합치면 `manager_e2e.py` 대신 `tests/test_e2e.py` 를 Rust 실행 파일로 돌리게 바꿈
+- 상태: 끝남(2026-12-16)
 
 ### 묶음 B. 명령·연결·트레이
 
 - 파일: `cli.rs`, `client.rs`, `tools.rs`, `mcp.rs`, `mcp_setup.rs`, `autostart.rs`, `single.rs`, `update.rs`, `editor.rs`, `tray/*`
 - 분량: 약 1,260줄(update 223, gui 트레이 부분 약 200, mcp_setup 140, autostart 142, cli 125, single 120, client 109, tools 74, editor 71, mcp 55)
 - 핵심: 명령·도움말·MCP 출력을 글자까지 같게, 자동 시작(트레이 등록 정리 포함), 업데이트의 HTTP 경로, 창용 새 경로(`autostart_state`, `open_vscode`, `open_claude`, `mcp_targets`, `mcp_register`, `update_*`), 트레이 알림과 Windows 빨간 점
-- `manager::call` 을 거치는 사이트 명령은 묶음 A 가 채우기 전에는 `list` 만 답함. 그동안은 `client` 를 Python 관리자(`python -m hsm run`)에 붙여 확인할 수 있음(같은 HTTP 규격)
+- 상태: 끝남(2026-12-16, 가지 `leekh/hsm-rust-b` `da6155e`)
 
 ### 묶음 C. Apache·PHP·폴더 짐작
 
@@ -387,8 +398,16 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
   - `fn listing() -> Option<serde_json::Value>`: `{running, vhosts}`, Apache 가 없으면 None
   - `fn reload() -> Result<()>`
   - `Site`, `State` 는 `crate::sites`, `Result` 는 `crate::util`
-- 합치기 전까지 묶음 A 는 `manager.rs` 안의 임시 대역(`apache_link`)을 부름. 합칠 때 대역을 지우고 `crate::apache` 로 바꿈
-- 바꾸는 Apache·PHP 명령(`apache_control`, `apache_settings`, `apache_module`, `vhost`, `vhost_remove`, `php_settings`, `php_connect`, `php_extension`)은 `manager::call` 이 사이트 명령과 같은 잠금을 쥐고 `apache::call`·`php::call` 을 부름(Python 의 `_lock`). 그래서 이 모듈 안에서 manager 를 다시 부르면 안 됨
+- 상태: 끝남(2026-12-16, 가지 `leekh/hsm-rust-c` `ca16273`). 같은 입력으로 Python 판과 38단계를 비교해 답과 파일(httpd.conf, hsm-vhosts.conf, hsm-sites.conf, php.d 의 ini, php.ini)이 같았음
+- `site_state` 는 `Site.inner_port` 가 없으면 실행 중이 아님. `apply_sites` 는 없으면 「PHP 사이트 X 의 innerPort 가 없음」 오류
+- 잠금은 위 「명령 연결 방식」. 이 모듈 안에서 manager 를 다시 부르지 않음
+
+### 합치기
+
+- 2026-12-16 세 가지를 `leekh/hsm-rust-core` 에 합침. 묶음 C 가 임시로 둔 `is_alive`·`is_port_free`·`check_tls` 를 지우고 묶음 A 의 것을 부름. manager 의 대역(`apache_link`)을 지우고 `crate::apache` 를 부름
+- 화면 세션 확인과 옛 트레이 등록 지우기는 묶음 A(`server.rs`)와 묶음 B(`tray`, `autostart`)가 둘 다 만들어 묶음 B 의 것만 남김
+- `Site.vars` 를 넣은 차례를 지키는 형(`sites::Vars`)으로 바꿈. hsm-sites.conf 의 `SetEnv` 줄과 `get` 의 `vars` 가 sites.json 의 차례를 따름
+- 합친 `hsm` 으로 `tests/test_e2e.py`(MCP 포함) 11개 통과, `cargo test --release` 43개 통과·2개 무시(네트워크 시험, 비교 장치용), 맥에서 Windows 용 `cargo check` 통과
 
 ### 겹침을 막는 약속
 
@@ -403,20 +422,87 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 ### 트레이 「앱 종료 (사이트는 계속 열림)」
 
 - 이름을 그대로 둠. 누르면 트레이 아이콘을 내리고, 떠 있는 관리 창도 닫게 함. 관리자와 사이트는 계속 돎
-- 사용자가 앱을 다시 열면(관리 창 실행) 트레이 아이콘이 다시 뜸. 창이 뜰 때 부르는 HTTP 경로 `tray_show`(`{}` → `{}`)를 새로 둠
+- 사용자가 앱을 다시 열면(관리 창 실행) 트레이 아이콘이 다시 뜸. 창이 뜰 때 부르는 HTTP 경로 `tray_show`(`{}` → `{tray: bool}`)를 새로 둠
 - 떠 있는 창에 보내는 말(중복 실행 소켓)에 `open` 말고 `quit` 을 더함. 받으면 창이 닫힘
-- 묶음 B(트레이)와 창 워커 몫. `tray_show` 는 묶음 B 가 `tray` 에 `call` 을 두고, 합칠 때 `manager::call` 의 모듈 연결에 한 줄 더함
+- `tray_show` 는 `autostart::call` 이 맡음. 「앱 종료」는 아이콘을 내리고 떠 있는 창에 `quit` 을 보냄. 내린 동안은 알림을 보내지 않음
 
 ### 옛 트레이 자동 시작 등록
 
 - 창은 `--tray` 로 불리면 창 없이 `hsm manager start` 만 하고 끝냄
-- `hsm run` 이 뜰 때 HSM 이 만든 옛 트레이 등록만 지움: 맥 `~/Library/LaunchAgents/io.github.leekh4232.hossam-site-manager[-<sha8>].tray.plist`, Windows `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 의 `hossam-site-manager[-<sha8>]`(묶음 A `server.rs`)
+- `hsm run` 이 뜰 때 HSM 이 만든 옛 트레이 등록만 지움: 맥 `~/Library/LaunchAgents/io.github.leekh4232.hossam-site-manager[-<sha8>].tray.plist`, Windows `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 의 `hossam-site-manager[-<sha8>]`(`autostart::remove_old_tray`, `cli.rs` 의 `run`)
 
 ### 시험용 트레이 끄기
 
 - `HSM_NO_TRAY=1` 을 그대로 둠
-- 화면 세션이 없으면 저절로 트레이를 띄우지 않음(묶음 A `server.rs`). 맥은 `CGSessionCopyCurrentDictionary` 가 비면, Windows 는 세션 0 이면 화면 세션이 없는 것으로 봄
+- 화면 세션이 없으면 저절로 트레이를 띄우지 않음(`tray::run`). 맥은 `SessionGetInfo` 의 `sessionHasGraphicAccess` 가 없으면, Windows 는 세션 0 이면 화면 세션이 없는 것으로 봄
+
+### 화면 세션 밖에서 뜬 관리자
+
+- 맥에서 ssh 등으로 화면 세션 밖에서 관리자가 먼저 뜨면 메뉴 막대 항목을 만들 수 없고, 로그인한 뒤 자동 시작의 관리자는 포트를 잡지 못함
+- 자동 시작이 켜진 경우: 화면 세션 밖 관리자가 5초마다 살펴, 자동 시작이 켜져 있고 화면(콘솔) 사용자가 같고 자동 시작이 화면 세션에 올라가 있으면(맥 `launchctl print gui/<uid>/<이름표>`) 사이트를 끄고 스스로 끝내 넘김(`server::hand_off`). 새 관리자가 트레이와 함께 사이트를 다시 켬
+- Windows 는 끝내기 직전에 약 2초 뒤 작업을 실행하는 떨어진 프로세스를 띄움(`autostart::run_task_soon`). 늦어도 작업의 1분 반복이 다시 부르므로 끊기는 시간은 최대 1분
+- 자동 시작이 꺼진 경우(알려진 동작): 관리자를 자동으로 다시 띄우지 않음. 돌고 있는 사이트를 사용자 모르게 끊지 않으려는 것임. 창은 `tray_show` 에서 `{tray: false}` 를 받아도 그대로 쓰고, 트레이는 관리자가 화면 세션에서 다시 뜰 때(재부팅, `hsm manager stop` 뒤 `start`) 생김
+- 화면 세션 밖 실행은 이 컴퓨터에서 재현하지 못해 넘김은 확인하지 못함
+
+### 그대로 두는 차이
+
+- 트레이에서 한 동작의 실패는 창이 보여도 늘 알림으로 보임
+- 운영체제 오류 글의 꼴: Rust 는 `No such file or directory (os error 2)`, Python 은 `[Errno 2] …`. 관리자 연결 거절, 업데이트 연결 실패(Rust 는 curl 의 오류 줄)도 같은 차이
+- 업데이트를 받다가 실패·취소하면 임시 폴더를 지움(Python 은 남김)
 
 ### 맥 알림
 
-- `UNUserNotificationCenter` 로 보냄. 묶은 뒤에 확인함(묶음 B)
+- `UNUserNotificationCenter` 로 보냄(권한 요청, 누르면 창 열기, 앞에 있을 때도 배너). 「Hossam Site Manager」 이름·아이콘으로 뜨는지, 처음 한 번 권한을 묻는지는 묶은 뒤 확인함
+
+## Python 판과 다른 곳
+
+- 「정한 것」의 「그대로 두는 차이」와 아래
+- `sites.json` 을 읽지 못하면 사이트 명령을 모두 그 까닭으로 거절함(Python 은 빈 목록으로 시작해, 사이트를 하나 더하면 망가진 파일을 덮어씀)
+- `hsm`(인자 없음): 묶음 밖 빌드면 「관리 창 실행 파일이 없음」 오류(Python 은 소스에서 창을 띄움)
+- 「앱 종료」 뒤 트레이를 다시 보이려면 관리 창을 열어야 함(Python 판은 트레이 앱을 다시 실행)
+- Apache·PHP 파일을 읽고 쓰다 난 OS 오류: Python 은 500 「관리자 오류: [Errno …]」, Rust 는 400 과 Rust 의 오류 글
+- 이상한 형의 인자(aliases 에 글자 하나, serverName 에 숫자 등): Python 은 TypeError(500) 또는 글자 단위 처리, Rust 는 「쓸 수 없는 값」(400)
+- 정규식(`regex-lite`)의 `\w`·`\s`·`\d` 는 ASCII 만 봄. 비ASCII 모듈 이름 같은 드문 경우만 다를 수 있음
+- 인증서 서명은 RSA PKCS#1 v1.5, ECDSA P-256·P-384, Ed25519 만 확인함. RSA-PSS 등 그 밖의 방식으로 서명한 CA 는 「서명되지 않음」으로 봄. RSA 키는 1024~8192비트만 받음
+
+## 맥에서 확인하지 못한 것
+
+- `host_add`(hosts 파일 고치기): 코드와 osascript 글만 단위 시험으로 확인함
+- `php_extension` 의 install·uninstall(pecl): 명령 조립과 pearrc 글만 단위 시험으로 확인함
+- HTTPS 가상 호스트(ssl_module, 인증서), `httpd -V` 로 Apache 자동 찾기, brew services 로 끄고 켜기
+- 화면 세션 밖 관리자의 넘김, 묶은 앱에서의 맥 알림
+
+## Windows에서 확인할 것
+
+맥에서는 `cargo check --release --target x86_64-pc-windows-msvc` 로 컴파일만 확인함. 아래는 Windows 컴퓨터에서 한 줄씩 확인함. 명령은 PowerShell, 저장소의 `rust` 폴더 기준.
+
+### 빌드
+
+- 빌드: `cargo build --release` → `target\release\hsm.exe` 가 생김(오류 없음)
+- 단위 시험: `cargo test --release` → 맥과 같은 수가 통과(맥은 43개 통과, 2개 무시). `run_merges_output_and_reports_codes`, `finds_en_address` 처럼 맥 명령을 쓰는 시험이 실패하면 그 시험을 Windows 에서 건너뛰게 고침
+
+### 관리자와 사이트
+
+- 격리 실행: `$env:HSM_DATA_DIR="$env:TEMP\hsm-t"; $env:HSM_NO_TRAY="1"` 뒤 `config.json` 에 `{"port": 4690, "httpd": "C:\\no\\httpd", "httpdConf": "C:\\no\\no.conf"}` 를 쓰고 `.\target\release\hsm.exe manager start` → 「관리자가 켜져 있음」, `hsm.exe list` 가 JSON 을 냄
+- 데이터 폴더 권한: `icacls $env:HSM_DATA_DIR` → 상속 없이 이 사용자와 `SYSTEM` 만 F
+- 포트 검사: 다른 프로그램이 0.0.0.0:24911 을 잡은 채 `hsm.exe add web kind=static dir=<폴더> port=24911` → 「포트 24911 를 다른 프로그램이 쓰고 있음」(`SO_EXCLUSIVEADDRUSE` 검사)
+- Caddy: 처음 사이트를 더하면 `caddy_2.11.9_windows_amd64.zip` 을 받아 `bin\caddy-2.11.9.exe` 가 생기고, 관리 API 는 포트+1(4691) TCP
+- 정적·Flask·Express·HTTPS: `tests/test_e2e.py` 의 순서대로 손으로 확인(시험 파일은 맥 전용). Express 는 `--require hsm_stop.cjs` 로 뜨고 중지할 때 남는 node.exe 가 없어야 함(`Get-Process node`)
+- 끄기: `hsm.exe manager stop` → 25초 안에 끝나고 `Get-Process caddy*, python*, node*` 에 시험 폴더의 것이 없음
+- Ctrl+C: `hsm.exe run` 을 콘솔에서 띄우고 Ctrl+C → 사이트를 끄고 끝남(`SetConsoleCtrlHandler`)
+- 강제 종료 뒤: `Stop-Process -Force` 로 hsm 을 죽이고 다시 `manager start` → 남은 Caddy·앱을 정리하고 다시 뜸(`cleanup_orphans`, `taskkill`)
+
+### 트레이와 자동 시작
+
+- 트레이: `HSM_NO_TRAY` 없이 `hsm.exe run` → 알림 영역에 아이콘, 왼쪽 단추로 관리 창, 오른쪽 단추로 메뉴, 문제 있는 사이트가 있으면 빨간 점과 풍선 알림, 풍선을 누르면 창
+- 「앱 종료」: 아이콘이 내려가고 관리자는 계속 돎. 관리 창을 열면(`tray_show`) 아이콘이 다시 뜸
+- 「모두 끄고 종료」: 물은 뒤 관리자·사이트가 꺼지고 떠 있는 관리 창도 닫힘
+- 자동 시작: 메뉴에서 켜기 → `schtasks /Query /TN "\hossam-site-manager\manager-<sha8>"` 가 보임, 끄기 → 없어짐
+- 옛 트레이 등록: `reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v hossam-site-manager-<sha8> /d x` 뒤 `hsm.exe run` → 그 값이 지워짐
+- 화면 세션 밖: 서비스·작업 스케줄러(세션 0)에서 `hsm.exe run` → 트레이 없이 뜨고, 자동 시작이 켜져 있으면 로그인 뒤 몇 초 안에 트레이가 있는 관리자로 넘어감(`run_task_soon`)
+
+### 창·업데이트·MCP
+
+- MCP 등록: 창의 「MCP 등록」 → `claude mcp get hsm`, `codex mcp get hsm` 에 `hsm.exe mcp` 가 보임
+- 편집기: 사이트 메뉴의 VS Code로 열기, Claude Code로 열기(새 콘솔 창)
+- 업데이트: `update_check` → `target` 이 묶음 폴더, `update_install` → PowerShell 보조 스크립트가 바꾸고 앱을 다시 엶. 실패하면 `update-error.txt`
