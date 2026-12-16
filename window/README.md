@@ -95,21 +95,36 @@ python3 window/tools/compare.py /tmp/shots/py /tmp/shots/cpp /tmp/shots/diff   #
 QT_QPA_PLATFORM=offscreen build/window/hsm-window-live <사이트 폴더> <그림 폴더>
 ```
 
-## 맥 묶기 초안
+## 전체 묶기
+
+창과 `hsm`(Rust)을 한 묶음에 넣고 릴리스용 zip 을 만든다. CI(`.github/workflows/build.yml`)도 같은 스크립트를 쓴다.
 
 ```sh
-window/tools/bundle_mac.sh "build/window/Hossam Site Manager.app" $HOME/Qt/6.12.1/macos
+cargo build --release --manifest-path rust/Cargo.toml
+cmake -S window -B build/window -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_PREFIX_PATH=$HOME/Qt/6.12.1/macos
+cmake --build build/window
+window/tools/package_mac.sh $HOME/Qt/6.12.1/macos "build/window/Hossam Site Manager.app" rust/target/release/hsm
 ```
 
-- `macdeployqt` 로 Qt 를 넣은 뒤 쓰지 않는 플러그인(맥 스타일, gif·ico·jpeg, svg 아이콘, TLS, 네트워크 정보)과 QtSvg 를 빼고 arm64 만 남긴다
-- 남는 것: QtCore·QtGui·QtWidgets·QtNetwork·QtDBus(QtGui 가 링크함), cocoa 플랫폼 플러그인 하나
-- `hsm`(Rust)은 이 묶음의 `Contents/MacOS/hsm` 에 넣는다(`PORTING.md` 「묶음 안 위치」)
+```powershell
+# Windows: MSVC 개발자 셸에서
+cmake -S window -B build/window -DCMAKE_PREFIX_PATH=C:\Qt\6.12.1\msvc2022_64
+cmake --build build/window --config Release
+window/tools/package_windows.ps1 -Qt C:\Qt\6.12.1\msvc2022_64 -Window "build/window/Release/Hossam Site Manager.exe" -Hsm rust/target/release/hsm.exe
+```
+
+- 묶음 안 위치는 `PORTING.md` 「묶음 안 위치」를 따른다(맥 `Contents/MacOS/hsm`·`Contents/MacOS/Hossam Site Manager`·`Contents/Resources/hsm/assets`, Windows `hsm.exe`·`Hossam Site Manager.exe`·`hsm\assets`)
+- zip 이름(`hossam-site-manager-macos-arm64.zip`, `hossam-site-manager-windows-x64.zip`)과 안의 경로는 0.5.0 의 자동 업데이트(`hsm/update.py`)가 확인하므로 바꾸지 않는다. 맥은 `Hossam Site Manager.app/Contents/MacOS/hsm`, Windows 는 `Hossam Site Manager/Hossam Site Manager.exe` 가 zip 안에 있어야 한다
+- 번들 ID(`io.github.leekh4232.hossam-site-manager`), 이름, 아이콘은 0.5.0 과 같다
+- 맥: `macdeployqt` 뒤 쓰지 않는 플러그인(맥 스타일, gif·ico·jpeg, svg 아이콘, TLS, 네트워크 정보)과 QtSvg 를 빼고 arm64 만 남긴 뒤 임시 서명한다. 남는 것은 QtCore·QtGui·QtWidgets·QtNetwork·QtDBus(QtGui 가 링크함)와 cocoa 플랫폼 플러그인 하나
+- Windows: `windeployqt` 뒤 스타일·이미지 형식·아이콘 엔진·TLS·네트워크 정보·generic 플러그인, 번역, Qt6Svg, 소프트웨어 OpenGL, D3D 컴파일러를 뺀다. MSVC 실행 라이브러리 세 개(vcruntime140, vcruntime140_1, msvcp140)를 폴더에 넣는다
 
 ## 잰 값(2026-12-16, 맥 arm64)
 
 | 항목 | 값 |
 |---|---|
 | 묶음 크기(창만) | macdeployqt 그대로 54MB → 플러그인을 빼고 arm64 만 남겨 24MB, zip 10.3MB |
+| 전체 묶음(창 + hsm 묶음 A 판 + 자산) | 26MB, zip 11.0MB |
 | 창 메모리, 사이트 3개 목록 | 현재 footprint 53MB, `/usr/bin/time -l` 의 peak memory footprint 56MB |
 | 같은 조건의 지금 앱(0.5.0 묶음) | 현재 footprint 82MB, peak 86MB |
 
