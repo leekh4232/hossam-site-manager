@@ -12,6 +12,10 @@ on:
         description: "시험도 돌림(Python pytest, cargo test)"
         type: boolean
         default: false
+      mac_only:
+        description: "맥만 빌드함(Windows 빼기)"
+        type: boolean
+        default: false
 
 env:
   QT_VERSION: "6.12.1"
@@ -25,11 +29,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            qt_arch: clang_64
-          - os: windows-latest
-            qt_arch: win64_msvc2022_64
+        # 수동 실행에서 mac_only 를 켜면 맥만 돎. 태그 빌드는 늘 둘 다 돎
+        include: ${{ fromJSON(inputs.mac_only && '[{"os":"macos-latest","qt_arch":"clang_64"}]' || '[{"os":"macos-latest","qt_arch":"clang_64"},{"os":"windows-latest","qt_arch":"win64_msvc2022_64"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
