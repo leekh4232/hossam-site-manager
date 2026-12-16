@@ -87,6 +87,14 @@ build/window/hsm-window-grab window/tools/canned.json /tmp/shots/cpp dark   # �
 python3 window/tools/compare.py /tmp/shots/py /tmp/shots/cpp /tmp/shots/diff   # Pillow 가 필요함
 ```
 
+### 새 경로 확인
+
+`hsm-window-routes` 는 창의 Backend 로 묶은 `hsm` 의 새 HTTP 경로(autostart_state, tray_show, detect, host_check, php_schema, mcp_targets, update_check·job·cancel·error, list 의 autostart)를 불러 「통과·실패」를 찍는다. 컴퓨터를 바꾸는 경로는 부르지 않는다.
+
+```sh
+HSM_EXE="<묶음>/Contents/MacOS/hsm" HSM_DATA_DIR=<격리 데이터> build/window/hsm-window-routes <사이트 폴더>
+```
+
 ### 실제 연결 확인
 
 `hsm-window-live` 는 창을 격리한 관리자에 붙여 관리자 켜기, 사이트 추가·설정·로그·공유·지우기, Apache 창, 관리자 끄기를 차례로 해 보고 각 단계를 「통과·실패」로 찍는다.
@@ -124,7 +132,9 @@ window/tools/package_windows.ps1 -Qt C:\Qt\6.12.1\msvc2022_64 -Window "build/win
 | 항목 | 값 |
 |---|---|
 | 묶음 크기(창만) | macdeployqt 그대로 54MB → 플러그인을 빼고 arm64 만 남겨 24MB, zip 10.3MB |
-| 전체 묶음(창 + hsm 묶음 A 판 + 자산) | 26MB, zip 11.0MB |
+| 전체 묶음(창 + hsm 7cb5e6e + 자산) | 26MB(26,520KB), zip 11.2MB(11,168,231바이트) |
+| 묶은 앱의 hsm(트레이 포함, 정적 사이트 3개) | 창이 떠 있을 때 15MB, 창을 닫고 10초 뒤 15MB(2회 같음). Caddy 자식은 뺌 |
+| 묶은 앱의 창 프로세스(같은 조건) | 53MB(2회 같음). 실행 26초 뒤, 관리자를 끈 뒤에 잼. 측정 스크립트가 창 대신 `time` 을 잡아 최대치는 얻지 못함 |
 | 창 메모리, 사이트 3개 목록 | 현재 footprint 53MB, `/usr/bin/time -l` 의 peak memory footprint 56MB |
 | 같은 조건의 지금 앱(0.5.0 묶음) | 현재 footprint 82MB, peak 86MB |
 | 0.5.0 상주(창을 연 적 없는 `--tray`, 사이트 없음) | 트레이 화면 프로세스 56MB(2회째, 1회째 57MB), 관리자 `hsm run` 35MB(2회 같음). Caddy 자식은 뺌 |
