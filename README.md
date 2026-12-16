@@ -11,17 +11,14 @@
 
 기능과 화면은 0.5.0과 같습니다. 두 판의 화면을 화소 단위로 비교해 맞췄습니다. 데이터 폴더와 설정 형식도 그대로라 0.5.0에서 쓰던 사이트 목록과 설정을 그대로 이어 씁니다.
 
-<!-- 수치: 확정 전 -->
-> 0.6.0 값은 배포 전에 다시 잴 잠정값입니다.
-
 | 항목 | 0.5.0 | 0.6.0 |
 | --- | --- | --- |
-| 창을 닫고 트레이만 있을 때 메모리 | 약 45MB(관리자 13~17MB + 트레이 화면 프로세스 약 31MB) | 14.0MB(최고 14.2MB, 트레이를 켜고 사이트 3개를 띄운 프로세스 하나) |
+| 창을 닫고 트레이만 있을 때 메모리 | 약 91MB(트레이 화면 프로세스 56MB + 관리자 35MB) | 15MB(프로세스 하나) |
 | 창을 열었을 때 창 프로세스 메모리 | 82MB(최대 86MB) | 53MB(최대 56MB) |
-| 앱 크기(풀었을 때) | 83MB | 약 25MB |
-| 내려받는 파일(맥 zip) | 34.1MB | 약 11MB |
+| 앱 크기(풀었을 때) | 83MB | 26MB |
+| 내려받는 파일(맥 zip) | 34.1MB | 11.2MB |
 
-메모리는 Apple 칩 맥에서 macOS가 알려 주는 `peak memory footprint`로 쟀습니다. 사이트가 띄운 Caddy, Python, Node 프로세스는 넣지 않았습니다.
+메모리는 Apple 칩 맥에서 macOS가 알려 주는 사용량(`footprint`의 phys_footprint, 최대치는 `peak memory footprint`)으로 쟀습니다. 사이트가 띄운 Caddy, Python, Node 프로세스는 넣지 않았습니다. 트레이만 있을 때 값은 0.5.0은 사이트 없이, 0.6.0은 정적 사이트 3개를 띄운 채로 재서 0.6.0에 불리한 조건입니다.
 
 ## AI로 쓰기
 
@@ -188,4 +185,8 @@ window/tools/package_mac.sh $HOME/Qt/6.12.1/macos "build/window/Hossam Site Mana
 cargo test --release --manifest-path rust/Cargo.toml
 ```
 
-새 버전을 내려면 `rust/hsm/Cargo.toml`과 `hsm/__init__.py`의 버전을 같은 번호로 올려 커밋하고 같은 번호의 태그(`v0.6.0`)를 push합니다. GitHub가 맥용을 만들어 릴리스에 붙입니다. 윈도우용은 `.github/workflows/build.yml` 맨 위의 `RELEASE_WINDOWS`를 `"true"`로 바꿔야 함께 붙습니다.
+버전은 `hsm/__init__.py`의 `__version__` 한 곳에서 정하고 관리 창이 이 값을 읽습니다. `rust/hsm/Cargo.toml`의 `version`도 같은 번호로 맞춥니다. 태그 빌드가 두 값이 태그와 같은지 확인합니다.
+
+새 버전을 내려면 두 파일의 버전을 올려 커밋하고 같은 번호의 태그(`v0.6.0`)를 push합니다. GitHub가 같은 묶기 스크립트로 맥용을 만들어 릴리스에 붙입니다. 윈도우용은 `.github/workflows/build.yml` 맨 위의 `RELEASE_WINDOWS`를 `"true"`로 바꿔야 함께 붙습니다.
+
+태그 없이 빌드만 확인하려면 GitHub Actions 화면에서 build를 수동으로 실행합니다. 「시험도 돌림」을 켜면 Python과 Rust 시험을 함께 돌리고, 「맥만 빌드함」을 켜면 윈도우 빌드를 뺍니다.
