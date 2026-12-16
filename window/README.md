@@ -127,5 +127,6 @@ window/tools/package_windows.ps1 -Qt C:\Qt\6.12.1\msvc2022_64 -Window "build/win
 | 전체 묶음(창 + hsm 묶음 A 판 + 자산) | 26MB, zip 11.0MB |
 | 창 메모리, 사이트 3개 목록 | 현재 footprint 53MB, `/usr/bin/time -l` 의 peak memory footprint 56MB |
 | 같은 조건의 지금 앱(0.5.0 묶음) | 현재 footprint 82MB, peak 86MB |
+| 0.5.0 상주(창을 연 적 없는 `--tray`, 사이트 없음) | 트레이 화면 프로세스 56MB(2회째, 1회째 57MB), 관리자 `hsm run` 35MB(2회 같음). Caddy 자식은 뺌 |
 
 - 현재 footprint 는 `footprint <pid>`(활동 모니터의 「메모리」와 같은 값), 최대치는 `/usr/bin/time -l` 로 쟀다. 실행 10초 뒤에 쟀다

@@ -63,6 +63,8 @@ jobs:
       - name: Qt 받기(Windows)
         if: runner.os == 'Windows'
         shell: bash
+        env:
+          PYTHONUTF8: "1"  # 한글 출력이 cp1252 에서 깨져 멈추지 않게 함
         run: |
           qt=$(python window/tools/fetch_qt_windows.py "$QT_VERSION" "C:/Qt" | tail -1)
           echo "QT_ROOT_DIR=$qt" >> "$GITHUB_ENV"
