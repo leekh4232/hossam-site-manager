@@ -187,6 +187,8 @@ cargo test --release --manifest-path rust/Cargo.toml
 
 버전은 `hsm/__init__.py`의 `__version__` 한 곳에서 정하고 관리 창이 이 값을 읽습니다. `rust/hsm/Cargo.toml`의 `version`도 같은 번호로 맞춥니다. 태그 빌드가 두 값이 태그와 같은지 확인합니다.
 
-새 버전을 내려면 두 파일의 버전을 올려 커밋하고 같은 번호의 태그(`v0.6.0`)를 push합니다. GitHub가 같은 묶기 스크립트로 맥용을 만들어 릴리스에 붙입니다. 윈도우용은 `.github/workflows/build.yml` 맨 위의 `RELEASE_WINDOWS`를 `"true"`로 바꿔야 함께 붙습니다.
+새 버전을 내려면 두 파일의 버전을 올려 메시지에 `build`가 든 커밋을 만들고 같은 번호의 태그(`v0.6.0`)를 붙여 push합니다. GitHub가 같은 묶기 스크립트로 맥용을 만들어 릴리스에 붙입니다. 윈도우용은 `.github/workflows/build.yml` 맨 위의 `RELEASE_WINDOWS`를 `"true"`로 바꿔야 함께 붙습니다.
 
-태그 없이 빌드만 확인하려면 GitHub Actions 화면에서 build를 수동으로 실행합니다. 「시험도 돌림」을 켜면 Python과 Rust 시험을 함께 돌리고, 「맥만 빌드함」을 켜면 윈도우 빌드를 뺍니다.
+GitHub Actions는 push한 커밋 메시지에 `build`가 있을 때만 맥·윈도우를 빌드합니다. 대소문자를 가리지 않는 부분 일치라 `build.yml`, `rebuild`처럼 `build`가 든 낱말도 빌드를 부릅니다. 그 커밋에 `v*` 태그도 붙여 push하면 시험을 돌리고 릴리스까지 하며, `build`가 없는 커밋은 태그가 있어도 빌드하지 않습니다. 릴리스 때는 브랜치와 태그를 `git push --atomic origin main v0.6.1`처럼 한 번에 push해야 빌드가 한 번만 돕니다. 자세한 규칙은 `CLAUDE.md`에 있습니다.
+
+태그 없이 빌드만 확인하려면 GitHub Actions 화면에서 build를 수동으로 실행해도 됩니다. 수동 실행은 커밋 메시지와 상관없이 빌드합니다. 「시험도 돌림」을 켜면 Python과 Rust 시험을 함께 돌리고, 「맥만 빌드함」을 켜면 윈도우 빌드를 뺍니다.

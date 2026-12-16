@@ -1,0 +1,47 @@
+# hossam-site-manager 작업 지침
+
+이 저장소에서 일하는 AI와 사람이 지킬 규칙임. 빌드와 배포 방법은 README의 「개발」 절, 윈도우 쪽은 `WINDOWS-HANDOFF.md`와 `window/WINDOWS.md`에 있음
+
+## 빌드 규칙
+
+GitHub Actions(`.github/workflows/build.yml`)는 push한 커밋 메시지에 `build`가 있을 때만 맥·윈도우를 빌드함(2026-12-16 주인 결정)
+
+### 빌드하는 경우
+
+- 브랜치 push: 맨 끝 커밋 메시지에 `build`가 있으면 빌드함. 시험은 돌지 않음
+- `v*` 태그 push: 태그가 가리키는 커밋 메시지에 `build`가 있으면 빌드하고 시험(pytest, cargo test)을 돌린 뒤 릴리스까지 함
+- 수동 실행(Actions 화면의 Run workflow, `gh workflow run build.yml --ref <브랜치>`): 메시지와 상관없이 늘 빌드함. 「시험도 돌림」, 「맥만 빌드함」 입력값이 있음
+- `build`가 없는 커밋은 태그가 붙어 있어도 빌드하지 않음
+
+### 낱말 맞추기
+
+- 검사는 GitHub의 `contains()`라 대소문자를 가리지 않는 부분 일치임
+- `Build`, `BUILD`, `build.yml`, `rebuild`, `builder`, `빌드(build)`처럼 `build`가 든 글자는 모두 빌드를 부름
+- 빌드를 원하지 않는 커밋에는 영문 `build`를 아예 쓰지 않음. 「빌드」(한글), 「워크플로」, 「CI」로 씀
+- 워크플로 파일을 고친 커밋은 파일 이름 `build.yml`을 메시지에 쓰지 않음. 「CI 워크플로」로 적음
+- 여러 커밋을 한 번에 push하면 맨 끝 커밋 메시지만 봄
+
+### 릴리스 순서
+
+1. `hsm/__init__.py`의 `__version__`, `rust/hsm/Cargo.toml`의 `version`, `rust/Cargo.lock`의 hsm 버전을 같은 번호로 올림. 태그 빌드가 앞의 두 값을 태그와 견줌
+2. 마지막 커밋 메시지에 `build`를 넣음(예: `버전 0.6.1 build`)
+3. 브랜치와 태그를 한 명령으로 함께 push함: `git push --atomic origin main v0.6.1`
+4. 릴리스 워크플로가 끝나면 릴리스에 맥 zip(`hossam-site-manager-macos-arm64.zip`)과 윈도우 zip(`hossam-site-manager-windows-x64.zip`)이 붙었는지 봄
+
+### 두 번 돌지 않게
+
+- 브랜치와 태그를 함께 push하면 push 이벤트가 둘 생김
+- `gate` 작업이 브랜치 쪽 실행에서 같은 커밋에 `v*` 태그가 이미 올라가 있는지 보고(`git ls-remote`), 있으면 빌드를 건너뛰어 태그 쪽 실행에만 맡김
+- 브랜치를 먼저 push하고 태그를 나중에 따로 push하면 둘 다 빌드함. 릴리스 때는 꼭 한 명령(`--atomic`)으로 함께 push함
+
+### 윈도우 판 릴리스
+
+- `build.yml` 맨 위 `RELEASE_WINDOWS`가 `"true"`면 윈도우 zip도 릴리스에 붙고, 윈도우 빌드가 실패하면 릴리스도 멈춤
+- `"false"`면 윈도우 zip은 아티팩트로만 올라가고 맥 릴리스만 나감
+- zip 이름과 zip 안의 맨 위 폴더 이름(`Hossam Site Manager`)은 바꾸지 않음. 0.5.0의 자동 업데이트가 이 이름으로 찾음
+
+## 시험
+
+- 같은 시험은 최대 3번까지만 실행함. 3번 안에 결론이 나지 않으면 멈추고 본 것과 못 본 것을 그대로 적음
+- 실행 시험은 임시 `HSM_DATA_DIR`, 실제와 다른 포트로 격리함. 실제 데이터 폴더, 자동 시작 등록, hosts 파일은 쓰지 않음
+- 격리할 때 `CLAUDE_CONFIG_DIR`, `CODEX_HOME`을 지움. 남아 있으면 MCP 등록이 실제 설정에 씀

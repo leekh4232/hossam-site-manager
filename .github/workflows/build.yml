@@ -1,10 +1,14 @@
 name: build
 
-# 태그(v*)를 push 하면 맥·Windows 용을 만들어 릴리스에 붙임. 자동 업데이트가 이 파일을 받음
-# 태그 없이 빌드만 확인하려면 Actions 화면에서 수동 실행함. 시험은 「시험도 돌림」을 켰을 때와 태그 빌드에서만 돎
+# push 한 커밋(맨 끝 커밋)의 메시지에 build 가 있을 때만 맥·Windows 용을 빌드함. 규칙은 CLAUDE.md 「빌드 규칙」
+# - 그 커밋에 v* 태그도 붙여 push 하면 릴리스까지 함. 자동 업데이트가 릴리스의 zip 을 받음
+# - build 가 없는 커밋은 태그가 있어도 빌드하지 않음. 수동 실행(workflow_dispatch)은 늘 빌드함
+# - 브랜치와 태그를 함께 push 하면 태그 쪽만 빌드함(같은 커밋을 두 번 빌드하지 않게)
+# 시험은 「시험도 돌림」을 켠 수동 실행과 태그 빌드에서만 돎
 # 묶음: 관리 창(C++ Qt, window/)과 hsm(Rust, rust/)을 window/tools/package_*.sh·ps1 로 한 묶음에 넣음
 on:
   push:
+    branches: ["**"]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -25,7 +29,29 @@ env:
   RELEASE_WINDOWS: "false"
 
 jobs:
+  # 빌드할지 정함. contains() 는 대소문자를 가리지 않는 부분 일치라 build.yml, rebuild 같은 낱말도 빌드를 부름
+  gate:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'build')
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.go.outputs.go }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: go
+        shell: bash
+        run: |
+          # 브랜치 push 인데 같은 커밋에 v* 태그가 이미 올라가 있으면 태그 쪽 실행에 맡김
+          if [ "$GITHUB_REF_TYPE" = "branch" ] && [ "$GITHUB_EVENT_NAME" = "push" ] \
+             && git ls-remote origin 'refs/tags/v*' | grep -q "^$GITHUB_SHA"; then
+            echo "같은 커밋의 태그 빌드가 맡음"
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -114,8 +140,8 @@ jobs:
 
   release:
     # Windows 쪽이 실패해도 맥 zip 만으로 릴리스를 낼 수 있게 always() 로 둠. 붙일 파일은 아래에서 고름
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build.result != 'cancelled'
-    needs: build
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.gate.outputs.go == 'true' && needs.build.result != 'cancelled' && needs.build.result != 'skipped'
+    needs: [gate, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
