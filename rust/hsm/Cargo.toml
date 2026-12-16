@@ -1,0 +1,36 @@
+[package]
+name = "hsm"
+# 프로그램 버전은 hsm/__init__.py 와 같게 맞춤(업데이트가 이 값으로 비교함)
+version = "0.5.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "hsm"
+path = "src/main.rs"
+
+# 고른 까닭은 저장소 루트의 PORTING.md 「의존 크레이트」에 적음. 새로 더할 때도 거기에 적음
+[dependencies]
+# 관리자 토큰(32바이트 난수)
+getrandom = "0.4.4"
+serde = { version = "1.0.230", features = ["derive"] }
+# preserve_order: sites.json 의 항목 순서를 읽은 그대로 다시 씀
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+# 데이터 폴더 경로로 자동 시작 이름·중복 실행 이름을 만듦(Python 과 같은 값)
+sha2 = { version = "0.11.3", default-features = false }
+
+# 묶음마다 더하는 크레이트는 자기 칸에만 적어 합칠 때 줄이 겹치지 않게 함. 더하면 PORTING.md 표에도 적음
+# ---- 묶음 A (관리자 핵심)
+
+# ---- 묶음 B (명령·연결·트레이)
+
+# ---- 묶음 C (Apache·PHP)
+
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSData", "NSGeometry", "NSThread", "NSObject", "NSTimer", "NSDate"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSMenu", "NSMenuItem", "NSImage", "NSGraphics", "NSBezierPath", "NSColor", "NSAlert", "NSCell", "NSWindow", "objc2-core-foundation"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi"] }

@@ -1,0 +1,12 @@
+# hsm(관리자·명령·MCP·트레이) Rust 작업 공간. 빌드: cargo build --release (rust/ 에서)
+[workspace]
+resolver = "3"
+members = ["hsm"]
+
+# 늘 떠 있는 프로세스라 크기를 줄이는 쪽으로 빌드함
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+# panic 은 unwind 로 둠. 요청 하나를 처리하는 스레드가 죽어도 관리자 전체가 끝나지 않게 함
