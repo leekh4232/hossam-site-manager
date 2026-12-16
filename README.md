@@ -2,6 +2,27 @@
 
 내 컴퓨터에서 정적(HTML)·Flask·Express·PHP 사이트를 띄우고 관리하는 개인용 프로그램입니다. 직접 설치한 Apache의 설정과 가상 호스트, PHP 확장도 화면에서 다룹니다. 창을 닫으면 앱은 트레이에 남고 사이트도 계속 열려 있습니다.
 
+## 0.6.0에서 달라진 것
+
+컴퓨터 부담을 줄이려고 프로그램의 짜임을 바꿨습니다. Python과 PySide6로 만들던 앱을 두 프로그램으로 나눴습니다.
+
+- **`hsm`**: Rust로 만든 프로그램입니다. 사이트 관리, 명령, MCP, 트레이 아이콘을 맡고 늘 떠 있는 것은 이 프로그램 하나입니다.
+- **관리 창**: C++ Qt Widgets로 만들었습니다. 열 때만 뜨고 닫으면 끝납니다.
+
+기능과 화면은 0.5.0과 같습니다. 두 판의 화면을 화소 단위로 비교해 맞췄습니다. 데이터 폴더와 설정 형식도 그대로라 0.5.0에서 쓰던 사이트 목록과 설정을 그대로 이어 씁니다.
+
+<!-- 수치: 확정 전 -->
+> 0.6.0 값은 배포 전에 다시 잴 잠정값입니다.
+
+| 항목 | 0.5.0 | 0.6.0 |
+| --- | --- | --- |
+| 창을 닫고 트레이만 있을 때 메모리 | 약 45MB(관리자 13~17MB + 트레이 화면 프로세스 약 31MB) | 14.0MB(최고 14.2MB, 트레이를 켜고 사이트 3개를 띄운 프로세스 하나) |
+| 창을 열었을 때 창 프로세스 메모리 | 82MB(최대 86MB) | 53MB(최대 56MB) |
+| 앱 크기(풀었을 때) | 83MB | 약 25MB |
+| 내려받는 파일(맥 zip) | 34.1MB | 약 11MB |
+
+메모리는 Apple 칩 맥에서 macOS가 알려 주는 `peak memory footprint`로 쟀습니다. 사이트가 띄운 Caddy, Python, Node 프로세스는 넣지 않았습니다.
+
 ## AI로 쓰기
 
 Claude Code나 Codex에 말로 부탁하면 AI가 이 앱으로 사이트와 Apache, PHP 설정을 대신 다룹니다. 예를 들어 이렇게 부탁합니다.
@@ -41,6 +62,7 @@ AI는 도구 설명을 읽는 데도 토큰을 씁니다. 짧은 일 하나만 �
 
 ### 윈도우
 
+- 0.6.0 윈도우용은 아직 없고 준비하고 있습니다. 그때까지는 [0.5.0 릴리스](https://github.com/leekh4232/hossam-site-manager/releases/tag/v0.5.0)에서 받습니다.
 - `hossam-site-manager-windows-x64.zip`을 풀어 `Hossam Site Manager` 폴더를 원하는 곳에 두고 안에 있는 `Hossam Site Manager.exe`를 실행합니다.
 - SmartScreen 창이 뜨면 「추가 정보」를 누른 뒤 「실행」을 누릅니다.
 - 윈도우에서는 아직 시험하지 않았습니다.
@@ -149,16 +171,21 @@ PHP 사이트는 직접 설치한 Apache가 이 컴퓨터 안에서만 여는 �
 
 ## 개발
 
-```bash
-python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
-```
+`rust/`에는 관리자, 명령, MCP, 트레이를 맡는 Rust 프로그램 `hsm`이 있고, `window/`에는 C++ Qt Widgets로 만든 관리 창이 있습니다. 둘을 따로 빌드한 뒤 앱 하나로 묶습니다. 아래는 맥 기준입니다.
+
+Rust stable, CMake 3.21 이상, Qt 6.12.1이 필요합니다. Qt 설치 방법은 `window/README.md`에 있습니다.
 
 ```bash
-.venv/bin/hsm
+cargo build --release --manifest-path rust/Cargo.toml
+cmake -S window -B build/window -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_PREFIX_PATH=$HOME/Qt/6.12.1/macos
+cmake --build build/window
+window/tools/package_mac.sh $HOME/Qt/6.12.1/macos "build/window/Hossam Site Manager.app" rust/target/release/hsm
 ```
+
+마지막 명령이 `dist` 폴더에 앱을 묶고, 명령을 실행한 폴더에 릴리스용 zip을 만듭니다.
 
 ```bash
-.venv/bin/python -m pytest
+cargo test --release --manifest-path rust/Cargo.toml
 ```
 
-실행 파일은 `.venv/bin/pyinstaller --noconfirm hsm.spec`으로 만듭니다. 새 버전을 내려면 `hsm/__init__.py`의 버전을 올려 커밋하고 같은 번호의 태그(`v0.2.0`)를 push합니다. GitHub가 맥용과 윈도우용을 만들어 릴리스에 붙입니다.
+새 버전을 내려면 `rust/hsm/Cargo.toml`과 `hsm/__init__.py`의 버전을 같은 번호로 올려 커밋하고 같은 번호의 태그(`v0.6.0`)를 push합니다. GitHub가 맥용을 만들어 릴리스에 붙입니다. 윈도우용은 `.github/workflows/build.yml` 맨 위의 `RELEASE_WINDOWS`를 `"true"`로 바꿔야 함께 붙습니다.
