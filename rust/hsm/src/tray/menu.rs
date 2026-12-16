@@ -1,14 +1,14 @@
-//! 트레이 메뉴의 내용과 동작. gui.py 의 Window._fill_menu·_badge 대응.
+//! 트레이 메뉴의 내용과 동작. gui.py 의 Window._fill_menu·_badge·_alert 대응.
 //!
 //! 같은 프로세스의 manager::call("list") 로 상태를 읽으므로 HTTP 를 거치지 않음.
-//! 관리자와 트레이가 한 프로세스라 「관리자가 꺼져 있음 · 다시 켜기」 항목은 없어짐.
+//! 관리자와 트레이가 한 프로세스라 「관리자가 꺼져 있음 · 다시 켜기」 항목과 「관리자가 꺼졌습니다」 알림은 없어짐.
 
 use std::sync::Mutex;
 
 use serde_json::{Map, Value, json};
 
 use super::{After, Badge, Item, TITLE};
-use crate::{client, manager, server};
+use crate::{autostart, client, manager, server, single};
 
 const OPEN: u32 = 1;
 const AUTOSTART: u32 = 2;
@@ -18,7 +18,6 @@ const SHUT_DOWN: u32 = 5;
 /// 사이트·가상 호스트의 항목은 이 번호부터 차례로 붙이고, 무엇을 할지는 actions 에 적어 둠
 const FIRST_DYNAMIC: u32 = 100;
 
-#[allow(dead_code)] // 편집기 열기의 값은 editor 모듈(묶음 B)이 채워지면 씀
 enum Act {
     Site(&'static str, String),
     Browse(String),
@@ -30,6 +29,8 @@ enum Act {
 #[derive(Default)]
 pub struct Menu {
     actions: Mutex<Vec<Act>>,
+    /// 지난번에 본 문제 있는 사이트. 새로 생긴 것만 알림
+    errors: Mutex<Vec<String>>,
 }
 
 fn list() -> Value {
@@ -51,6 +52,19 @@ fn state_label(state: &str) -> &'static str {
     }
 }
 
+/// 메뉴를 막지 않게 따로 돌리고, 실패하면 알림으로 보임(창은 트레이에서 한 일의 실패를 모름)
+fn in_background(work: impl FnOnce() -> crate::util::Result<()> + Send + 'static) {
+    std::thread::spawn(move || {
+        if let Err(e) = work() {
+            super::notify(TITLE, &e.0);
+        }
+    });
+}
+
+fn manager_call(name: &'static str, args: Value) -> crate::util::Result<()> {
+    manager::call(name, args.as_object().expect("인자는 객체")).map(|_| ())
+}
+
 impl Menu {
     fn push(&self, actions: &mut Vec<Act>, title: &str, act: Act, enabled: bool) -> Item {
         actions.push(act);
@@ -60,6 +74,21 @@ impl Menu {
     fn editors(&self, actions: &mut Vec<Act>, items: &mut Vec<Item>, dir: &str, id: &str) {
         items.push(self.push(actions, "VS Code로 열기", Act::VsCode(dir.into()), true));
         items.push(self.push(actions, "Claude Code로 열기", Act::Claude { dir: dir.into(), id: id.into(), fix: false }, true));
+    }
+
+    /// 문제가 새로 생긴 사이트를 한 번만 알림. 관리 창을 보고 있으면 거기에 나오므로 아이콘만 바꿈
+    fn alert(&self, sites: &[Value]) {
+        let errors: Vec<(&str, &str)> = sites.iter().filter(|s| text(s, "state") == "error").map(|s| (text(s, "id"), text(s, "message"))).collect();
+        let mut seen = self.errors.lock().unwrap();
+        let new: Vec<&(&str, &str)> = errors.iter().filter(|(id, _)| !seen.iter().any(|s| s == id)).collect();
+        *seen = errors.iter().map(|(id, _)| id.to_string()).collect();
+        drop(seen);
+        if new.is_empty() || super::window_active() {
+            return;
+        }
+        let ids: Vec<&str> = new.iter().map(|(id, _)| *id).collect();
+        let body = if new.len() == 1 { new[0].1.to_string() } else { format!("사이트 {}개가 열리지 않습니다.", new.len()) };
+        super::notify(&format!("사이트 문제: {}", ids.join(", ")), &body);
     }
 }
 
@@ -108,11 +137,10 @@ impl super::Host for Menu {
             m.push(Item::disabled(if data.is_null() { "관리자를 켜는 중" } else { "등록한 사이트 없음" }));
         }
         m.push(Item::Separator);
-        // 자동 시작 상태는 autostart 모듈(묶음 B)이 채워지면 autostart::enabled() 로 읽음
-        m.push(Item::Action { id: AUTOSTART, title: "로그인할 때 자동 시작".into(), enabled: true, checked: Some(false) });
+        m.push(Item::Action { id: AUTOSTART, title: "로그인할 때 자동 시작".into(), enabled: true, checked: Some(autostart::enabled()) });
         m.push(Item::action(UPDATE, "업데이트 확인"));
         m.push(Item::Separator);
-        // 트레이가 관리자 프로세스에 있어 이 항목은 아이콘만 내림. 이름과 동작은 정할 것(PORTING.md 「정할 것」)
+        // 트레이가 관리자 프로세스에 있어 이 항목은 아이콘을 내리고 떠 있는 관리 창을 닫음. 관리자와 사이트는 계속 돎
         m.push(Item::action(HIDE, "앱 종료 (사이트는 계속 열림)"));
         m.push(Item::action(SHUT_DOWN, "모두 끄고 종료"));
         m
@@ -121,12 +149,19 @@ impl super::Host for Menu {
     fn clicked(&self, id: u32) -> After {
         match id {
             OPEN => client::open_window(),
-            // 창이 업데이트 확인 화면을 띄움(창 쪽 규격은 PORTING.md 「창이 hsm 에 요구할 규격」)
-            UPDATE => client::open_window(),
-            AUTOSTART => eprintln!("자동 시작 바꾸기는 autostart 모듈(묶음 B)이 채움"),
-            HIDE => return After::HideIcon,
+            // 창을 열고 바로 직접 확인(manual)을 함. 창이 이미 떠 있으면 창 쪽 중복 실행 막기가 그 창에 넘김
+            UPDATE => in_background(|| client::spawn_window(&["--check-update"])),
+            // 관리자를 끄고 다시 켜야 하므로 떨어진 프로세스에 맡김. 그동안 이 프로세스도 끝나고 새 관리자가 뜸
+            AUTOSTART => in_background(autostart::toggle_detached),
+            HIDE => {
+                super::set_hidden();
+                std::thread::spawn(|| single::send(b"quit", 0.0));
+                return After::HideIcon;
+            }
             SHUT_DOWN => {
                 if super::confirm("모두 끄기", "관리자와 모든 사이트를 끌까요?") {
+                    // 떠 있는 관리 창도 닫음(Python 판은 창과 트레이가 한 프로세스라 함께 끝났음)
+                    single::send(b"quit", 0.0);
                     server::request_shutdown();
                 }
             }
@@ -137,18 +172,18 @@ impl super::Host for Menu {
                     Act::Site(name, site) => {
                         let (name, site) = (*name, site.clone());
                         // 사이트를 켜는 일은 설치로 오래 걸릴 수 있어 메뉴를 막지 않게 따로 함
-                        std::thread::spawn(move || {
-                            let args = json!({"id": site});
-                            if let Err(e) = manager::call(name, args.as_object().unwrap()) {
-                                eprintln!("{e}");
-                            }
-                        });
+                        in_background(move || manager_call(name, json!({"id": site})));
                     }
                     Act::Browse(url) => super::open_url(url),
-                    Act::StartApache => {
-                        std::thread::spawn(|| manager::call("apache_control", json!({"action": "start"}).as_object().unwrap()));
+                    Act::StartApache => in_background(|| manager_call("apache_control", json!({"action": "start"}))),
+                    Act::VsCode(dir) => {
+                        let dir = dir.clone();
+                        in_background(move || crate::editor::open_vscode(&dir));
                     }
-                    Act::VsCode(_) | Act::Claude { .. } => eprintln!("편집기 열기는 editor 모듈(묶음 B)이 채움"),
+                    Act::Claude { dir, id, fix } => {
+                        let args = json!({"dir": dir, "id": id, "fix": fix});
+                        in_background(move || crate::editor::call("open_claude", args.as_object().unwrap()).expect("editor 가 맡는 이름").map(|_| ()));
+                    }
                 }
             }
         }
@@ -157,12 +192,31 @@ impl super::Host for Menu {
 
     fn badge(&self) -> Badge {
         let data = list();
-        let errors: Vec<&str> = data
-            .get("sites")
-            .and_then(Value::as_array)
-            .map(|v| v.iter().filter(|s| text(s, "state") == "error").map(|s| text(s, "id")).collect())
-            .unwrap_or_default();
+        let sites = data.get("sites").and_then(Value::as_array).cloned().unwrap_or_default();
+        self.alert(&sites);
+        let errors: Vec<&str> = sites.iter().filter(|s| text(s, "state") == "error").map(|s| text(s, "id")).collect();
         let tooltip = if errors.is_empty() { TITLE.to_string() } else { format!("{TITLE}\n문제 있음: {}", errors.join(", ")) };
         Badge { alert: !errors.is_empty(), tooltip }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Host;
+    use super::*;
+
+    #[test]
+    fn alerts_each_new_problem_once() {
+        let m = Menu::default();
+        let site = |id: &str, state: &str| json!({"id": id, "state": state, "message": "포트를 쓰는 중"});
+        m.alert(&[site("web", "error"), site("api", "running")]);
+        assert_eq!(*m.errors.lock().unwrap(), ["web"]);
+        m.alert(&[site("web", "error"), site("api", "error")]);
+        assert_eq!(*m.errors.lock().unwrap(), ["web", "api"]);
+        m.alert(&[]);
+        assert!(m.errors.lock().unwrap().is_empty());
+        // 목록을 아직 못 읽어도 메뉴는 만들어짐
+        let titles: Vec<String> = m.items().iter().filter_map(|i| if let Item::Action { title, .. } = i { Some(title.clone()) } else { None }).collect();
+        assert!(titles.contains(&"앱 종료 (사이트는 계속 열림)".to_string()) && titles.contains(&"모두 끄고 종료".to_string()));
     }
 }

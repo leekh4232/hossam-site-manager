@@ -3,7 +3,6 @@
 //! 사이트 하나는 sites.json 의 객체 하나이며 Python 판이 쓴 파일을 그대로 읽고 씀.
 //! 모르는 항목은 `extra` 에 담아 두었다가 그대로 다시 씀(이후 버전이 더한 항목을 지우지 않게).
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -12,6 +11,57 @@ use serde_json::{Map, Value};
 use crate::tls::{check_tls, read_ca};
 use crate::util::{HsmError, Result};
 
+/// 환경 변수. sites.json 에 적힌 차례를 지킴(Apache 의 SetEnv 줄 차례와 get 답의 vars 차례가 Python 판과 같아야 함)
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Vars(pub Vec<(String, String)>);
+
+impl Vars {
+    pub fn keys(&self) -> impl Iterator<Item = &String> {
+        self.0.iter().map(|(k, _)| k)
+    }
+}
+
+impl<'a> IntoIterator for &'a Vars {
+    type Item = &'a (String, String);
+    type IntoIter = std::slice::Iter<'a, (String, String)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl IntoIterator for Vars {
+    type Item = (String, String);
+    type IntoIter = std::vec::IntoIter<(String, String)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl Serialize for Vars {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut m = ser.serialize_map(Some(self.0.len()))?;
+        for (k, v) in &self.0 {
+            m.serialize_entry(k, v)?;
+        }
+        m.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for Vars {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> std::result::Result<Self, D::Error> {
+        // 같은 이름이 두 번 오면 Python 의 dict 처럼 뒤의 값이 앞 자리에 들어감
+        let m = Map::<String, Value>::deserialize(de)?;
+        m.into_iter()
+            .map(|(k, v)| match v {
+                Value::String(t) => Ok((k, t)),
+                other => Err(serde::de::Error::custom(format!("vars 의 값은 글자여야 함: {k}={other}"))),
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map(Vars)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -19,17 +69,6 @@ pub enum Kind {
     Flask,
     Express,
     Php,
-}
-
-impl Kind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Kind::Static => "static",
-            Kind::Flask => "flask",
-            Kind::Express => "express",
-            Kind::Php => "php",
-        }
-    }
 }
 
 /// 목록(list)이 알려 주는 사이트 상태
@@ -41,19 +80,6 @@ pub enum State {
     Starting,
     Running,
     Error,
-}
-
-impl State {
-    /// 창과 트레이에 보이는 이름(gui.py 의 STATES)
-    pub fn label(self) -> &'static str {
-        match self {
-            State::Running => "실행 중",
-            State::Stopped => "중지됨",
-            State::Starting => "시작 중",
-            State::Installing => "패키지 설치 중",
-            State::Error => "문제 있음",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -100,7 +126,7 @@ pub struct Site {
     pub data_dir: Option<String>,
     /// 앱에 넘길 환경 변수
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vars: Option<BTreeMap<String, String>>,
+    pub vars: Option<Vars>,
     /// true 면 코드 파일이 바뀔 때 앱을 다시 시작함(flask·express)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reload: Option<bool>,

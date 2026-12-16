@@ -17,18 +17,23 @@ serde = { version = "1.0.230", features = ["derive"] }
 # preserve_order: sites.json 의 항목 순서를 읽은 그대로 다시 씀
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 # 데이터 폴더 경로로 자동 시작 이름·중복 실행 이름을 만듦(Python 과 같은 값)
-sha2 = { version = "0.11.3", default-features = false }
+sha2 = { version = "0.11.3", default-features = false, features = ["oid"] }
 
 # 묶음마다 더하는 크레이트는 자기 칸에만 적어 합칠 때 줄이 겹치지 않게 함. 더하면 PORTING.md 표에도 적음
 # ---- 묶음 A (관리자 핵심)
 # 인증서 검사: CA 서명 확인과 Ed25519 키의 공개 키 계산만 씀. 인증서 해석은 tls.rs 가 직접 함
-ring = "0.17"
-# 자식 프로세스 그룹 끄기(killpg), 신호 처리
-libc = "0.2"
+# 인증서 서명 확인과 Ed25519 공개 키 계산. C 빌드가 없는 순수 Rust 라 맥에서 Windows 용 cargo check 가 됨
+rsa = { version = "0.10", default-features = false, features = ["pkcs1v15"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+ed25519-dalek = { version = "3", default-features = false }
+sha1 = { version = "0.11", default-features = false, features = ["oid"] }
 
 # ---- 묶음 B (명령·연결·트레이)
 
 # ---- 묶음 C (Apache·PHP)
+# httpd.conf·php.ini 를 Python 판과 같은 정규식으로 고침. 크기와 컴파일을 줄인 판(유니코드 표 없음)
+regex-lite = "0.1.9"
 
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -38,6 +43,10 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi"] }
+
+# ---- 묶음 A 의 맥 기능: 자식 프로세스 그룹 끄기(killpg), 신호 처리
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 # ---- 묶음 A 의 Windows 기능(포트 검사, Ctrl+C, 세션 확인). 위의 windows-sys 와 기능이 합쳐짐
 [target.'cfg(target_os = "windows")'.dependencies]

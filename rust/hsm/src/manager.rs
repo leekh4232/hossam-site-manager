@@ -14,29 +14,7 @@ use crate::tls::{check_tls, read_ca};
 use crate::util::{self, HsmError, Result, WIN, paths};
 use crate::{caddy, runtime, watch};
 
-/// 묶음 C 의 apache.rs 를 합치기 전까지 쓰는 대역. 합칠 때 이 mod 를 지우고 `use crate::apache as apache_link;` 로 바꿈.
-/// 함수 모양은 PORTING.md 「묶음 C」와 같음
-mod apache_link {
-    use crate::sites::{Site, State};
-    use crate::util::{HsmError, Result};
-    use serde_json::Value;
-
-    pub fn apply_sites(sites: &[Site]) -> Result<()> {
-        if sites.is_empty() { Ok(()) } else { Err(HsmError("Apache 연결은 아직 옮기는 중(묶음 C)".into())) }
-    }
-
-    pub fn site_state(_s: &Site) -> (State, Option<String>) {
-        (State::Error, Some("Apache 연결은 아직 옮기는 중(묶음 C)".into()))
-    }
-
-    pub fn listing() -> Option<Value> {
-        None
-    }
-
-    pub fn reload() -> Result<()> {
-        Ok(())
-    }
-}
+use crate::apache;
 
 const READY_SECONDS: u64 = 30;
 const AUTO_PORTS: std::ops::Range<u16> = 24000..25000;
@@ -163,7 +141,7 @@ fn apply(sites: &[Site], strict: bool) -> Result<()> {
         }
     }
     let php: Vec<Site> = good.iter().filter(|s| s.kind == Kind::Php).cloned().collect();
-    if let Err(e) = apache_link::apply_sites(&php) {
+    if let Err(e) = apache::apply_sites(&php) {
         if strict {
             return Err(e);
         }
@@ -269,7 +247,7 @@ fn view(s: &Site) -> Value {
         (state, message) = if s.is_static() {
             (State::Running, None)
         } else if s.kind == Kind::Php {
-            apache_link::site_state(s)
+            apache::site_state(s)
         } else if let Some(a) = &app {
             let st = a.st.lock().unwrap();
             (st.state, st.message.clone())
@@ -396,7 +374,8 @@ fn patched(s: &Map<String, Value>, args: &Map<String, Value>) -> Result<Map<Stri
 // ---- 명령. 모두 JSON 으로 바꿀 수 있는 값을 돌려줌
 
 fn op_list() -> Result<Value> {
-    Ok(json!({"version": crate::VERSION, "sites": sites().iter().map(view).collect::<Vec<_>>(), "apache": apache_link::listing()}))
+    // autostart: 트레이에서 바꾼 자동 시작을 창의 체크 상자가 따라가게 함(창의 NEEDS.md)
+    Ok(json!({"version": crate::VERSION, "sites": sites().iter().map(view).collect::<Vec<_>>(), "apache": apache::listing(), "autostart": crate::autostart::enabled()}))
 }
 
 /// 편집 화면용. 환경 변수 값까지 돌려줌
@@ -486,7 +465,7 @@ fn op_restart(id: &str) -> Result<Value> {
     stop_app(id);
     replace(&s)?;
     if s.kind == Kind::Php {
-        apache_link::reload()?;
+        apache::reload()?;
     }
     start_app(&s);
     Ok(view(&s))
@@ -507,12 +486,37 @@ fn op_logs(id: &str, kind: Option<&Value>, lines: Option<&Value>) -> Result<Valu
         Some(Value::Bool(b)) => *b as i64,
         Some(v) => crate::bail!("int() argument must be a string, a bytes-like object or a real number, not '{v}'"),
     };
-    let text = std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-    let rows: Vec<&str> = text.lines().collect();
     let keep = n.clamp(1, 2000) as usize;
+    let text = tail(&path, keep);
+    let rows: Vec<&str> = text.lines().collect();
     let rows = &rows[rows.len().saturating_sub(keep)..];
     let out: Vec<String> = if kind == "access" { rows.iter().map(|l| access_line(l)).collect() } else { rows.iter().map(|l| l.to_string()).collect() };
     Ok(json!({"id": id, "kind": kind, "path": path.to_string_lossy(), "text": out.join("\n")}))
+}
+
+/// 파일 끝의 줄 keep 개 남짓. 로그는 계속 커지므로 통째로 읽지 않고 끝에서부터 64KB 씩 읽음
+fn tail(path: &Path, keep: usize) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else { return String::new() };
+    let mut end = f.seek(SeekFrom::End(0)).unwrap_or(0);
+    let mut buf: Vec<u8> = Vec::new();
+    // 마지막 줄 끝의 줄바꿈 하나는 줄로 세지 않으므로 keep 개보다 하나 더 찾음
+    while end > 0 && buf.iter().filter(|b| **b == b'\n').count() <= keep {
+        let start = end.saturating_sub(64 * 1024);
+        let mut chunk = vec![0u8; (end - start) as usize];
+        if f.seek(SeekFrom::Start(start)).is_err() || f.read_exact(&mut chunk).is_err() {
+            break;
+        }
+        chunk.extend_from_slice(&buf);
+        buf = chunk;
+        end = start;
+    }
+    if end > 0 {
+        // 맨 앞은 잘린 줄일 수 있어 버림
+        let cut = buf.iter().position(|b| *b == b'\n').map_or(0, |i| i + 1);
+        buf.drain(..cut);
+    }
+    String::from_utf8_lossy(&buf).into_owned()
 }
 
 fn access_line(line: &str) -> String {
@@ -591,30 +595,31 @@ fn site_call(name: &str, args: &Map<String, Value>) -> Option<Result<Value>> {
     })
 }
 
-/// 잠금 없이 부르는 명령(Python 의 _READ_ONLY)
-const READ_ONLY: &[&str] = &["list", "get", "logs", "share", "apache", "php_job"];
+/// 잠금 없이 부르는 사이트 명령(Python 의 _READ_ONLY 중 사이트 명령)
+const READ_ONLY: &[&str] = &["list", "get", "logs", "share"];
 
 /// 명령 하나를 처리함. 이름과 인자는 tools.rs 와 HTTP 규격(PORTING.md)을 따름.
-/// 사이트 명령은 여기서, 나머지는 각 모듈의 call 이 맡음. 모듈을 나눠 채우는 동안 이 함수를 고치지 않게 미리 이어 둠.
-/// 사이트·Apache·PHP 명령은 READ_ONLY 가 아니면 사이트를 바꾸는 잠금을 쥐고 부름(Python 의 OPS 와 _lock)
+/// 사이트 명령은 여기서, 나머지는 각 모듈의 call 이 맡음.
+/// 사이트를 바꾸는 명령은 사이트 잠금을 쥠. Apache·PHP 를 바꾸는 명령은 apache::lock() 이 막음(apply_sites 도 같은 잠금을 씀)
 pub fn call(name: &str, args: &Map<String, Value>) -> Result<Value> {
-    let locked = || (!READ_ONLY.contains(&name)).then(lock);
     if matches!(name, "list" | "get" | "add" | "update" | "remove" | "start" | "stop" | "restart" | "logs" | "share") {
         if let Some(why) = M.broken.lock().unwrap().clone() {
             return Err(HsmError(why));
         }
-        let _g = locked();
+        let _g = (!READ_ONLY.contains(&name)).then(lock);
         return site_call(name, args).unwrap();
     }
     type Call = fn(&str, &Map<String, Value>) -> Option<Result<Value>>;
-    for f in [crate::apache::call as Call, crate::php::call] {
-        let _g = locked();
-        if let Some(r) = f(name, args) {
-            return r;
-        }
-    }
-    let rest: [Call; 5] = [crate::detect::call, crate::editor::call, crate::autostart::call, crate::update::call, crate::mcp_setup::call];
-    rest.iter().find_map(|f| f(name, args)).unwrap_or_else(|| Err(HsmError(format!("없는 명령: {name}"))))
+    let modules: [Call; 7] = [
+        crate::apache::call,
+        crate::php::call,
+        crate::detect::call,
+        crate::editor::call,
+        crate::autostart::call,
+        crate::update::call,
+        crate::mcp_setup::call,
+    ];
+    modules.iter().find_map(|f| f(name, args)).unwrap_or_else(|| Err(HsmError(format!("없는 명령: {name}"))))
 }
 
 fn caddy_started(_pid: u32) {
@@ -746,6 +751,25 @@ mod tests {
         assert_eq!((out["entry"].as_str(), out["maxConcurrent"].as_i64(), out["lan"].as_bool()), (Some("wsgi:app"), Some(50), Some(false)));
         assert_eq!(patched(&base, json!({"innerPort": 1}).as_object().unwrap()).unwrap_err().0, "바꿀 수 없는 항목: innerPort");
         assert_eq!(patched(&base, json!({"auth": {"user": "me"}}).as_object().unwrap()).unwrap_err().0, "비밀번호가 필요함");
+    }
+
+    #[test]
+    fn tail_keeps_last_lines() {
+        let dir = std::env::temp_dir().join(format!("hsm-tail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.log");
+        let text: String = (0..30000).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(&path, &text).unwrap();
+        for keep in [1, 3, 2000] {
+            let want: Vec<&str> = text.lines().collect();
+            let got = tail(&path, keep);
+            let got: Vec<&str> = got.lines().collect();
+            assert_eq!(got[got.len() - keep..], want[want.len() - keep..]);
+        }
+        std::fs::write(&path, "a\nb").unwrap();
+        assert_eq!(tail(&path, 5), "a\nb");
+        assert_eq!(tail(&dir.join("none"), 5), "");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -1,11 +1,10 @@
 //! 인증서 파일 검사(만료일, 키 짝, CA 서명). hsm/tls.py 대응.
 //!
 //! Python 판은 표준 ssl 모듈로 실제 TLS 연결을 만들어 확인함. 여기서는 PEM·DER 를 직접 읽고,
-//! CA 서명 확인과 Ed25519 공개 키 계산만 ring 에 맡김. 오류 문구는 Python 판과 같음.
+//! CA 서명 확인과 Ed25519 공개 키 계산만 RustCrypto(rsa, p256, p384, ed25519-dalek)에 맡김. 오류 문구는 Python 판과 같음.
 
 use std::path::Path;
 
-use ring::signature;
 
 use crate::util::{HsmError, Result, now_secs, sha256_hex};
 
@@ -236,20 +235,56 @@ fn signed_by(cert: &Cert, issuer: &Cert) -> bool {
     const SHA1_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x05];
     const ECDSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
     const ECDSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03];
-    let (p256, p384) = (curve == OID_P256, curve == OID_P384);
-    let alg: &dyn signature::VerificationAlgorithm = match cert.sig_alg {
-        SHA256_RSA => &signature::RSA_PKCS1_2048_8192_SHA256,
-        SHA384_RSA => &signature::RSA_PKCS1_2048_8192_SHA384,
-        SHA512_RSA => &signature::RSA_PKCS1_2048_8192_SHA512,
-        SHA1_RSA => &signature::RSA_PKCS1_1024_8192_SHA1_FOR_LEGACY_USE_ONLY,
-        ECDSA_SHA256 if p256 => &signature::ECDSA_P256_SHA256_ASN1,
-        ECDSA_SHA256 if p384 => &signature::ECDSA_P384_SHA256_ASN1,
-        ECDSA_SHA384 if p256 => &signature::ECDSA_P256_SHA384_ASN1,
-        ECDSA_SHA384 if p384 => &signature::ECDSA_P384_SHA384_ASN1,
-        OID_ED25519 => &signature::ED25519,
-        _ => return false, // RSA-PSS 등은 확인하지 못해 서명되지 않은 것으로 봄
-    };
-    signature::UnparsedPublicKey::new(alg, key).verify(cert.tbs, cert.signature).is_ok()
+    let (msg, sig) = (cert.tbs, cert.signature);
+    match cert.sig_alg {
+        SHA256_RSA => rsa_verify::<sha2::Sha256>(key, msg, sig),
+        SHA384_RSA => rsa_verify::<sha2::Sha384>(key, msg, sig),
+        SHA512_RSA => rsa_verify::<sha2::Sha512>(key, msg, sig),
+        SHA1_RSA => rsa_verify::<sha1::Sha1>(key, msg, sig),
+        ECDSA_SHA256 => ec_verify(curve, key, &hash::<sha2::Sha256>(msg), sig),
+        ECDSA_SHA384 => ec_verify(curve, key, &hash::<sha2::Sha384>(msg), sig),
+        OID_ED25519 => (|| {
+            use ed25519_dalek::Verifier;
+            let k = ed25519_dalek::VerifyingKey::from_bytes(key.try_into().ok()?).ok()?;
+            k.verify(msg, &ed25519_dalek::Signature::from_slice(sig).ok()?).ok()
+        })()
+        .is_some(),
+        _ => false, // RSA-PSS 등은 확인하지 못해 서명되지 않은 것으로 봄
+    }
+}
+
+fn hash<D: sha2::Digest>(msg: &[u8]) -> Vec<u8> {
+    D::digest(msg).to_vec()
+}
+
+/// RSA PKCS#1 v1.5. 키는 SubjectPublicKeyInfo 안의 RSAPublicKey(n, e)
+fn rsa_verify<D: sha2::Digest + sha2::digest::const_oid::AssociatedOid>(public: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    use rsa::BoxedUint;
+    (|| {
+        let (seq, _) = tlv(public)?;
+        let v = items(seq.body)?;
+        let (n, e) = (int_bytes(v.first()?.body), int_bytes(v.get(1)?.body));
+        let n = BoxedUint::from_be_slice(n, (n.len() * 8) as u32).ok()?;
+        let e = BoxedUint::from_be_slice(e, (e.len().max(1) * 8) as u32).ok()?;
+        use rsa::signature::Verifier;
+        let key = rsa::pkcs1v15::VerifyingKey::<D>::new(rsa::PublicKey::new_with_size_limits(n, e, 1024..=8192).ok()?);
+        key.verify(msg, &rsa::pkcs1v15::Signature::try_from(sig).ok()?).ok()
+    })()
+    .is_some()
+}
+
+/// ECDSA. 해시는 부르는 쪽이 서명 방식대로 냄(P-256 에 SHA-384 같은 조합도 있음)
+fn ec_verify(curve: &[u8], public: &[u8], prehash: &[u8], sig: &[u8]) -> bool {
+    use p256::ecdsa::signature::hazmat::PrehashVerifier;
+    if curve == OID_P256 {
+        let (Ok(k), Ok(s)) = (p256::ecdsa::VerifyingKey::from_sec1_bytes(public), p256::ecdsa::Signature::from_der(sig)) else { return false };
+        k.verify_prehash(prehash, &s).is_ok()
+    } else if curve == OID_P384 {
+        let (Ok(k), Ok(s)) = (p384::ecdsa::VerifyingKey::from_sec1_bytes(public), p384::ecdsa::Signature::from_der(sig)) else { return false };
+        k.verify_prehash(prehash, &s).is_ok()
+    } else {
+        false
+    }
 }
 
 // ---- 개인 키
@@ -297,9 +332,11 @@ fn read_key(text: &str) -> Option<KeyRead> {
                 return match oid {
                     OID_RSA => rsa_public(inner),
                     OID_EC => ec_public(inner),
-                    OID_ED25519 => signature::Ed25519KeyPair::from_pkcs8_maybe_unchecked(&der)
-                        .ok()
-                        .map(|k| KeyRead::Raw(signature::KeyPair::public_key(&k).as_ref().to_vec())),
+                    // privateKey 는 OCTET STRING 안의 32바이트 씨앗
+                    OID_ED25519 => {
+                        let seed: [u8; 32] = tlv(inner)?.0.body.try_into().ok()?;
+                        Some(KeyRead::Raw(ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().to_bytes().to_vec()))
+                    }
                     _ => None,
                 };
             }
@@ -463,6 +500,18 @@ mod tests {
         let want = std::process::Command::new("openssl").args(["x509", "-in", &p("ca.crt"), "-noout", "-fingerprint", "-sha256"]).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&want.stdout).trim().split('=').nth(1).unwrap(), finger);
         assert!(read_ca(&p("other.crt"), &p("site.crt"), &p("site.key")).unwrap_err().0.contains("서명되지 않음"));
+        // ECDSA P-384(SHA-384)·Ed25519 CA 가 서명한 인증서, Ed25519 키 짝
+        assert!(ossl("req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -keyout ca384.key -out ca384.crt -days 90 -subj /CN=ca384 -config ca.cnf"));
+        assert!(ossl("x509 -req -in site.csr -CA ca384.crt -CAkey ca384.key -CAcreateserial -out site384.crt -days 60 -sha384 -extfile site.ext"));
+        assert!(read_ca(&p("ca384.crt"), &p("site384.crt"), &p("site.key")).is_ok());
+        assert!(ossl("req -x509 -newkey ed25519 -nodes -keyout ca25519.key -out ca25519.crt -days 90 -subj /CN=ca25519 -config ca.cnf"));
+        assert!(ossl("x509 -req -in site.csr -CA ca25519.crt -CAkey ca25519.key -CAcreateserial -out site25519.crt -days 60 -extfile site.ext"));
+        assert!(read_ca(&p("ca25519.crt"), &p("site25519.crt"), &p("site.key")).is_ok());
+        assert!(read_ca(&p("ca384.crt"), &p("site25519.crt"), &p("site.key")).unwrap_err().0.contains("서명되지 않음"));
+        assert!(ossl("genpkey -algorithm ed25519 -out ed.key"));
+        assert!(ossl("req -x509 -key ed.key -out ed.crt -days 10 -subj /CN=ed"));
+        assert!(check_tls(&p("ed.crt"), &p("ed.key")).is_ok());
+        assert_eq!(check_tls(&p("ed.crt"), &p("ca25519.key")).unwrap_err().0, "키가 인증서와 짝이 맞지 않음");
         assert!(read_ca(&p("site.crt"), &p("site.crt"), &p("site.key")).unwrap_err().0.contains("CA 인증서가 아님"));
         let mixed = std::fs::read_to_string(dir.join("ca.crt")).unwrap() + &std::fs::read_to_string(dir.join("ca.key")).unwrap();
         std::fs::write(dir.join("mixed.crt"), mixed).unwrap();
