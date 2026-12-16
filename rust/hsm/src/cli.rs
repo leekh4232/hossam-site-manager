@@ -166,7 +166,9 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         let p = parse(&args, props).unwrap();
-        assert_eq!(Value::Object(p), serde_json::json!({"id": "blog", "port": 8080, "lan": true, "entry": "app:main", "vars": {"A": "1"}, "dataDir": "data", "dir": "/a/c"}));
+        // Windows 에서 /a/c 는 드라이브가 없어 지금 드라이브 기준 절대 경로가 됨(Python 의 os.path.abspath 와 같음)
+        let dir = if cfg!(windows) { format!("{}\\a\\c", &std::env::current_dir().unwrap().to_string_lossy()[..2]) } else { "/a/c".into() };
+        assert_eq!(Value::Object(p), serde_json::json!({"id": "blog", "port": 8080, "lan": true, "entry": "app:main", "vars": {"A": "1"}, "dataDir": "data", "dir": dir}));
         assert_eq!(parse(&["a".into(), "b".into()], props).unwrap_err().0, "알 수 없는 항목: b");
         assert_eq!(parse(&["nope=1".into()], props).unwrap_err().0, "알 수 없는 항목: nope=1");
     }

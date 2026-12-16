@@ -388,7 +388,8 @@ mod tests {
         m.insert("kind".into(), "ruby".into());
         assert_eq!(check_site(&m).unwrap_err().0, "종류는 static, flask, express, php 중 하나");
         m.insert("kind".into(), "static".into());
-        m.insert("dir".into(), "/".into());
+        // Windows 에서 / 는 절대 경로가 아니어서 있는 절대 경로를 씀
+        m.insert("dir".into(), if cfg!(windows) { "C:\\" } else { "/" }.into());
         m.insert("port".into(), Value::from(5.0));
         assert_eq!(check_site(&m).unwrap_err().0, "포트는 1024~65535");
     }

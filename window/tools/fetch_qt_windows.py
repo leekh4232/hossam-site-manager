@@ -17,16 +17,17 @@ name = f"qt.qt6.{tag}.win64_msvc2022_64"
 root = ET.fromstring(urllib.request.urlopen(f"{base}/Updates.xml", timeout=60).read())
 pkg = next(p for p in root.findall("PackageUpdate") if p.findtext("Name") == name)
 archives = [a.strip() for a in pkg.findtext("DownloadableArchives").split(",")]
-out.mkdir(parents=True, exist_ok=True)
+qt = out / version / "msvc2022_64"
+# 6.12 의 묶음은 <버전>/msvc2022_64 폴더 없이 바로 풀려서 그 폴더 안에 풂
+qt.mkdir(parents=True, exist_ok=True)
 for archive in archives:
     if archive.split("-")[0] not in ("qtbase", "qttools", "qttranslations"):
         continue
     url = f"{base}/{name}/{pkg.findtext('Version')}{archive}"
-    file = out / archive
+    file = qt / archive
     print("받음:", url, flush=True)
     urllib.request.urlretrieve(url, file)
-    subprocess.run(["7z", "x", "-y", f"-o{out}", str(file)], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["7z", "x", "-y", f"-o{qt}", str(file)], check=True, stdout=subprocess.DEVNULL)
     file.unlink()
-qt = out / version / "msvc2022_64"
 assert (qt / "bin" / "windeployqt.exe").exists(), "windeployqt.exe 가 없음"
 print(qt)
