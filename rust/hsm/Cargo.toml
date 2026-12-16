@@ -21,6 +21,10 @@ sha2 = { version = "0.11.3", default-features = false }
 
 # 묶음마다 더하는 크레이트는 자기 칸에만 적어 합칠 때 줄이 겹치지 않게 함. 더하면 PORTING.md 표에도 적음
 # ---- 묶음 A (관리자 핵심)
+# 인증서 검사: CA 서명 확인과 Ed25519 키의 공개 키 계산만 씀. 인증서 해석은 tls.rs 가 직접 함
+ring = "0.17"
+# 자식 프로세스 그룹 끄기(killpg), 신호 처리
+libc = "0.2"
 
 # ---- 묶음 B (명령·연결·트레이)
 
@@ -34,3 +38,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi"] }
+
+# ---- 묶음 A 의 Windows 기능(포트 검사, Ctrl+C, 세션 확인). 위의 windows-sys 와 기능이 합쳐짐
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Networking_WinSock", "Win32_System_Console", "Win32_System_RemoteDesktop", "Win32_System_Threading"] }

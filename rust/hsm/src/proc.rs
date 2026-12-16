@@ -1,4 +1,316 @@
-//! 자식 프로세스 띄우기·다시 띄우기·끄기·남은 프로세스 정리. hsm/proc.py 대응.
-//!
-//! 아직 빈 뼈대. 채울 묶음: A (PORTING.md 「모듈 묶음」)
-#![allow(dead_code)]
+//! 프로그램을 띄우고, 죽으면 다시 띄우고, 자식까지 종료함. hsm/proc.py 대응.
+
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use serde_json::json;
+
+use crate::util::{self, WIN};
+
+/// 5분 안에 5번 죽으면 다시 띄우지 않음. 다시 띄우는 간격은 1초부터 두 배씩 최대 60초
+const CRASH_WINDOW: Duration = Duration::from_secs(300);
+const CRASH_LIMIT: usize = 5;
+
+pub fn run_dir() -> PathBuf {
+    util::paths::run()
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Spec {
+    pub command: Vec<String>,
+    pub cwd: String,
+    pub env: Vec<(String, String)>,
+    /// 남은 프로세스를 정리할 때 명령줄에 이 글자가 있어야 같은 프로세스로 봄
+    pub matcher: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcState {
+    Stopped,
+    Running,
+    Backoff,
+    Crashed,
+}
+
+pub fn is_alive(pid: u32) -> bool {
+    if WIN {
+        return util::run(&["tasklist", "/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"], None, &[], 30.0, None).1.contains(&format!("\"{pid}\""));
+    }
+    #[cfg(unix)]
+    unsafe {
+        if libc::kill(pid as i32, 0) == 0 {
+            return true;
+        }
+        return std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+fn wait_while(mut left: impl FnMut() -> bool, seconds: f64) -> bool {
+    let end = Instant::now() + Duration::from_secs_f64(seconds);
+    while left() {
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    true
+}
+
+/// grace 초 동안 기다린 뒤 자식까지 강제로 끔. Windows 는 부르기 전에 종료를 요청해 둠
+pub fn kill_tree(pid: u32, grace: f64) {
+    if WIN {
+        if !wait_while(|| is_alive(pid), grace) {
+            util::run(&["taskkill", "/PID", &pid.to_string(), "/T", "/F"], None, &[], 5.0, None);
+        }
+        return;
+    }
+    #[cfg(unix)]
+    {
+        // 새 프로세스 그룹으로 띄워 그룹 번호가 pid 와 같음
+        // 좀비만 남은 그룹에는 macOS 가 EPERM 을 줌. 포트를 잡고 있지 않아 끝난 것으로 봄
+        let send = |sig: i32| unsafe { libc::killpg(pid as i32, sig) == 0 };
+        send(libc::SIGTERM);
+        if !wait_while(|| send(0), grace) {
+            send(libc::SIGKILL);
+            wait_while(|| send(0), 2.0);
+        }
+    }
+}
+
+struct Inner {
+    wanted: bool,
+    state: ProcState,
+    pid: Option<u32>,
+    child_pid: Option<u32>,
+    /// Windows 는 표준 입력을 닫는 것으로 종료를 알림
+    stdin: Option<std::process::ChildStdin>,
+    thread: Option<JoinHandle<()>>,
+    /// 다시 띄우기를 기다리는 중에 stop 이 깨움. 시작마다 새로 만듦
+    wake: Arc<(Mutex<bool>, Condvar)>,
+}
+
+/// 프로세스 하나를 맡음. 여러 스레드가 함께 씀(Arc<Proc>)
+pub struct Proc {
+    name: String,
+    log: Arc<dyn Fn(&str) + Send + Sync>,
+    /// 거듭 죽어도 계속 다시 띄움(모든 사이트가 기대는 Caddy)
+    forever: bool,
+    inner: Mutex<Inner>,
+    starts: AtomicU32,
+}
+
+impl Proc {
+    pub fn new(name: &str, log: impl Fn(&str) + Send + Sync + 'static, forever: bool) -> Arc<Proc> {
+        Arc::new(Proc {
+            name: name.into(),
+            log: Arc::new(log),
+            forever,
+            inner: Mutex::new(Inner {
+                wanted: false,
+                state: ProcState::Stopped,
+                pid: None,
+                child_pid: None,
+                stdin: None,
+                thread: None,
+                wake: Arc::new((Mutex::new(false), Condvar::new())),
+            }),
+            starts: AtomicU32::new(0),
+        })
+    }
+
+    pub fn log(&self, text: &str) {
+        (self.log)(text);
+    }
+
+    pub fn state(&self) -> ProcState {
+        self.inner.lock().unwrap().state
+    }
+
+    pub fn pid(&self) -> Option<u32> {
+        self.inner.lock().unwrap().pid
+    }
+
+    /// on_start(pid) 는 띄울 때마다 따로 떨어진 스레드에서 불림
+    pub fn start(self: &Arc<Self>, spec: Spec, on_start: Arc<dyn Fn(u32) + Send + Sync>) {
+        let wake = Arc::new((Mutex::new(false), Condvar::new()));
+        let mut inner = self.inner.lock().unwrap();
+        inner.wanted = true;
+        inner.wake = wake.clone();
+        let me = self.clone();
+        inner.thread = Some(std::thread::spawn(move || me.run_loop(spec, on_start, wake)));
+    }
+
+    fn spawn(&self, spec: &Spec) -> std::io::Result<Child> {
+        let (program, args) = spec.command.split_first().ok_or_else(|| std::io::Error::other("빈 명령"))?;
+        let mut c = Command::new(program);
+        c.args(args).current_dir(&spec.cwd);
+        let env: Vec<(&str, &str)> = spec.env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        util::child_env(&mut c, &env);
+        util::no_window(&mut c);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            c.process_group(0);
+        }
+        // 표준 출력과 오류를 한 파이프로 받음
+        let (reader, writer) = std::io::pipe()?;
+        let writer2 = writer.try_clone()?;
+        c.stdin(if WIN { Stdio::piped() } else { Stdio::null() }).stdout(writer).stderr(writer2);
+        let child = c.spawn()?;
+        drop(c);
+        let log_to = self.log.clone();
+        std::thread::spawn(move || {
+            let mut r = BufReader::new(reader);
+            let mut buf = Vec::new();
+            while r.read_until(b'\n', &mut buf).map(|n| n > 0).unwrap_or(false) {
+                log_to(&String::from_utf8_lossy(&buf));
+                buf.clear();
+            }
+        });
+        Ok(child)
+    }
+
+    fn run_loop(self: Arc<Self>, spec: Spec, on_start: Arc<dyn Fn(u32) + Send + Sync>, wake: Arc<(Mutex<bool>, Condvar)>) {
+        let mut crashes: VecDeque<Instant> = VecDeque::new();
+        let pid_file = run_dir().join(format!("{}.pid", self.name));
+        loop {
+            let mut child = None;
+            let mut why = String::new();
+            {
+                let mut inner = self.inner.lock().unwrap();
+                if !inner.wanted {
+                    return;
+                }
+                match self.spawn(&spec) {
+                    Ok(mut ch) => {
+                        let pid = ch.id();
+                        inner.stdin = ch.stdin.take();
+                        inner.pid = Some(pid);
+                        inner.child_pid = Some(pid);
+                        inner.state = ProcState::Running;
+                        let matcher = if spec.matcher.is_empty() {
+                            Path::new(&spec.command[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                        } else {
+                            spec.matcher.clone()
+                        };
+                        let _ = util::write_json(&pid_file, &json!({"pid": pid, "match": matcher}));
+                        child = Some(ch);
+                    }
+                    Err(e) => why = format!("실행 실패: {e}"),
+                }
+            }
+            if let Some(mut ch) = child {
+                let pid = ch.id();
+                self.starts.fetch_add(1, Ordering::Relaxed);
+                let f = on_start.clone();
+                std::thread::spawn(move || f(pid));
+                let code = ch.wait().ok().and_then(|s| exit_code(s)).map_or("None".into(), |c| c.to_string());
+                why = format!("종료됨(code={code})");
+                let _ = std::fs::remove_file(&pid_file);
+            }
+            let delay;
+            {
+                let mut inner = self.inner.lock().unwrap();
+                inner.pid = None;
+                inner.child_pid = None;
+                inner.stdin = None;
+                if !inner.wanted {
+                    inner.state = ProcState::Stopped;
+                    return;
+                }
+                let now = Instant::now();
+                crashes.retain(|t| now.duration_since(*t) < CRASH_WINDOW);
+                crashes.push_back(now);
+                if !self.forever && crashes.len() >= CRASH_LIMIT {
+                    inner.wanted = false;
+                    inner.state = ProcState::Crashed;
+                    drop(inner);
+                    self.log(&format!("[hsm] {why}. 5분 안에 {CRASH_LIMIT}번 종료돼 다시 띄우지 않음"));
+                    return;
+                }
+                inner.state = ProcState::Backoff;
+                delay = 2u64.pow((crashes.len() - 1).min(6) as u32).min(60);
+            }
+            self.log(&format!("[hsm] {why}. {delay}초 뒤 다시 띄움"));
+            let (lock, cv) = &*wake;
+            let woke = lock.lock().unwrap();
+            let _ = cv.wait_timeout_while(woke, Duration::from_secs(delay), |w| !*w);
+        }
+    }
+
+    /// request: Caddy 처럼 따로 종료를 요청할 수 있는 프로그램에 씀
+    pub fn stop(&self, request: Option<&dyn Fn()>) {
+        let (pid, stdin, wake, thread) = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.wanted = false;
+            (inner.child_pid, inner.stdin.take(), inner.wake.clone(), inner.thread.take())
+        };
+        {
+            let (lock, cv) = &*wake;
+            *lock.lock().unwrap() = true;
+            cv.notify_all();
+        }
+        if let Some(pid) = pid {
+            if let Some(req) = request {
+                req();
+            }
+            drop(stdin);
+            kill_tree(pid, 10.0);
+        }
+        if let Some(t) = thread {
+            // Python 판처럼 3초까지만 기다림
+            let end = Instant::now() + Duration::from_secs(3);
+            while !t.is_finished() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        self.inner.lock().unwrap().state = ProcState::Stopped;
+    }
+}
+
+/// 신호로 끝났으면 Python 처럼 음수(-15 등)
+fn exit_code(s: std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = s.signal() {
+            return Some(-sig);
+        }
+    }
+    s.code()
+}
+
+/// 관리자가 갑자기 죽어 남은 프로세스를 정리함. 명령줄까지 맞춰 번호가 재사용된 다른 프로그램은 끄지 않음
+pub fn cleanup_orphans() {
+    let dir = run_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let Ok(entries) = std::fs::read_dir(&dir) else { return };
+    for e in entries.flatten() {
+        let path = e.path();
+        if path.extension().is_none_or(|x| x != "pid") {
+            continue;
+        }
+        let saved = util::read_json(&path, serde_json::Value::Null).unwrap_or_default();
+        let pid = saved.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        let matcher = saved.get("match").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if pid != 0 && !matcher.is_empty() && is_alive(pid) {
+            let line = if WIN {
+                util::powershell(&format!("(Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\").CommandLine")).1
+            } else {
+                util::run(&["ps", "-o", "command=", "-p", &pid.to_string()], None, &[], 30.0, None).1
+            };
+            if line.contains(&matcher) {
+                kill_tree(pid, if WIN { 0.0 } else { 5.0 });
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+}

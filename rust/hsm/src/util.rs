@@ -263,10 +263,10 @@ pub fn windows_user() -> String {
     }
 }
 
-/// UTC 지금 시각, Python 의 datetime.now(timezone.utc).isoformat(timespec="milliseconds") 와 같은 꼴
-pub fn utc_now_iso() -> String {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    let (secs, ms) = (now.as_secs() as i64, now.subsec_millis());
+/// 1970년부터 초로 준 시각을 Python 의 datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="milliseconds") 꼴로
+pub fn utc_iso(t: f64) -> String {
+    let ms_total = (t * 1000.0).floor() as i64;
+    let (secs, ms) = (ms_total.div_euclid(1000), ms_total.rem_euclid(1000));
     let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
     // 1970-01-01 부터의 날 수를 연·월·일로(Howard Hinnant 의 civil_from_days)
     let z = days + 719_468;
@@ -279,6 +279,16 @@ pub fn utc_now_iso() -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{ms:03}+00:00", rem / 3600, rem / 60 % 60, rem % 60)
+}
+
+/// 지금 시각(1970년부터 초)
+pub fn now_secs() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64()
+}
+
+/// UTC 지금 시각, Python 의 datetime.now(timezone.utc).isoformat(timespec="milliseconds") 와 같은 꼴
+pub fn utc_now_iso() -> String {
+    utc_iso(now_secs())
 }
 
 static LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -307,8 +317,175 @@ pub fn append_log(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
-// 아래는 util.py 에서 옮길 함수. 묶음 A(PORTING.md) 몫
-// ensure_data_dir(맥 700, Windows icacls), is_port_free(127.0.0.1 과 0.0.0.0 둘 다), lan_host(en* 장치 먼저, 10초 기억)
+/// 데이터 폴더를 현재 사용자만 읽게 함
+pub fn ensure_data_dir() -> Result<()> {
+    std::fs::create_dir_all(data())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(data(), std::fs::Permissions::from_mode(0o700))?;
+    }
+    if WIN {
+        // Windows 는 모드 비트가 없어 상속을 끊고 사용자와 SYSTEM(S-1-5-18)만 남김
+        let dir = data().to_string_lossy().into_owned();
+        let me = format!("{}:(OI)(CI)F", windows_user());
+        run(&["icacls", &dir, "/inheritance:r", "/grant:r", &me, "*S-1-5-18:(OI)(CI)F"], None, &[], 30.0, None);
+    }
+    Ok(())
+}
+
+/// 포트가 비었는지. 0.0.0.0 으로 열어도 127.0.0.1 만 쓰는 다른 프로그램과 겹치지 않아 두 주소를 모두 봄
+pub fn is_port_free(port: u16) -> bool {
+    ["127.0.0.1", "0.0.0.0"].iter().all(|host| can_listen(host, port))
+}
+
+#[cfg(unix)]
+fn can_listen(host: &str, port: u16) -> bool {
+    // std 의 TcpListener 는 유닉스에서 SO_REUSEADDR 를 켬(Python 판과 같음)
+    std::net::TcpListener::bind((host, port)).is_ok()
+}
+
+/// Windows 는 SO_EXCLUSIVEADDRUSE 를 켜야 남이 연 포트를 겹쳐 열지 못함
+#[cfg(windows)]
+fn can_listen(host: &str, port: u16) -> bool {
+    use windows_sys::Win32::Networking::WinSock::*;
+    let Ok(ip) = host.parse::<std::net::Ipv4Addr>() else { return false };
+    unsafe {
+        let mut wsa: WSADATA = std::mem::zeroed();
+        WSAStartup(0x0202, &mut wsa);
+        let s = socket(AF_INET as i32, SOCK_STREAM, IPPROTO_TCP);
+        if s == INVALID_SOCKET {
+            return false;
+        }
+        let on: i32 = 1;
+        setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, &on as *const i32 as *const u8, 4);
+        let mut addr: SOCKADDR_IN = std::mem::zeroed();
+        addr.sin_family = AF_INET;
+        addr.sin_port = port.to_be();
+        addr.sin_addr.S_un.S_addr = u32::from_ne_bytes(ip.octets());
+        let ok = bind(s, &addr as *const SOCKADDR_IN as *const SOCKADDR, std::mem::size_of::<SOCKADDR_IN>() as i32) == 0
+            && listen(s, 1) == 0;
+        closesocket(s);
+        WSACleanup();
+        ok
+    }
+}
+
+static LAN: std::sync::Mutex<Option<(Instant, Option<String>)>> = std::sync::Mutex::new(None);
+
+/// 휴대폰이 닿을 이 컴퓨터의 주소. 화면이 2초마다 물으므로 10초 동안 기억함
+pub fn lan_host() -> Option<String> {
+    let mut saved = LAN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, host)) = saved.as_ref() {
+        if at.elapsed() < Duration::from_secs(10) {
+            return host.clone();
+        }
+    }
+    let mut found = None;
+    if !WIN {
+        // VPN 이 켜져 있으면 기본 경로가 VPN 주소라서 실제 네트워크 장치(en*)를 먼저 봄
+        found = en_address(&run(&["/sbin/ifconfig"], None, &[], 30.0, None).1);
+    }
+    if found.is_none() {
+        // UDP 라 실제로 보내는 것은 없고 나갈 주소만 정해짐
+        found = std::net::UdpSocket::bind("0.0.0.0:0")
+            .and_then(|s| s.connect("192.0.2.1:9").and_then(|_| s.local_addr()))
+            .ok()
+            .map(|a| a.ip().to_string());
+    }
+    *saved = Some((Instant::now(), found.clone()));
+    found
+}
+
+/// ifconfig 출력에서 en* 장치의 첫 IPv4 주소(169.254.* 제외)
+fn en_address(text: &str) -> Option<String> {
+    let mut blocks: Vec<String> = Vec::new();
+    for line in text.lines() {
+        if !line.starts_with(|c: char| c.is_whitespace()) || blocks.is_empty() {
+            blocks.push(String::new());
+        }
+        let b = blocks.last_mut().unwrap();
+        b.push_str(line);
+        b.push('\n');
+    }
+    for block in blocks {
+        let name = block.split(':').next().unwrap_or("");
+        let is_en = name.len() > 2 && name.starts_with("en") && name[2..].chars().all(|c| c.is_ascii_digit());
+        if !is_en {
+            continue;
+        }
+        let mut words = block.split_whitespace();
+        while let Some(w) = words.next() {
+            if w == "inet" {
+                if let Some(ip) = words.next().filter(|ip| ip.parse::<std::net::Ipv4Addr>().is_ok()) {
+                    if !ip.starts_with("169.254.") {
+                        return Some(ip.to_string());
+                    }
+                }
+                break;
+            }
+        }
+    }
+    None
+}
+
+/// PATH 에서 실행 파일을 찾음(Python 의 shutil.which). Windows 는 PATHEXT 의 확장자도 붙여 봄
+pub fn which(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let exts: Vec<String> = if WIN {
+        std::env::var("PATHEXT").unwrap_or(".COM;.EXE;.BAT;.CMD".into()).split(';').map(|e| e.to_lowercase()).collect()
+    } else {
+        vec![String::new()]
+    };
+    for dir in std::env::split_paths(&path) {
+        for ext in &exts {
+            let p = dir.join(format!("{name}{ext}"));
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// 로컬의 평문 HTTP 요청 하나. (상태 코드, 본문). Connection: close 로 보내 끝까지 읽음
+pub fn http_request(stream: &mut (impl std::io::Read + Write), method: &str, path: &str, body: Option<&str>) -> std::io::Result<(u16, String)> {
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
+    if let Some(b) = body {
+        head += &format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len());
+    } else if method != "GET" {
+        head += "Content-Length: 0\r\n";
+    }
+    head += "\r\n";
+    stream.write_all(head.as_bytes())?;
+    if let Some(b) = body {
+        stream.write_all(b.as_bytes())?;
+    }
+    stream.flush()?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw)?;
+    let split = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(|| std::io::Error::other("HTTP 응답이 아님"))?;
+    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
+    let mut body = raw[split + 4..].to_vec();
+    let status = head.split_whitespace().nth(1).and_then(|c| c.parse().ok()).ok_or_else(|| std::io::Error::other("HTTP 응답이 아님"))?;
+    if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+        body = dechunk(&body);
+    }
+    Ok((status, String::from_utf8_lossy(&body).into_owned()))
+}
+
+fn dechunk(mut raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    while let Some(eol) = raw.windows(2).position(|w| w == b"\r\n") {
+        let size = usize::from_str_radix(String::from_utf8_lossy(&raw[..eol]).split(';').next().unwrap_or("").trim(), 16).unwrap_or(0);
+        if size == 0 || raw.len() < eol + 2 + size {
+            break;
+        }
+        out.extend_from_slice(&raw[eol + 2..eol + 2 + size]);
+        raw = &raw[(eol + 4 + size).min(raw.len())..];
+    }
+    out
+}
 
 #[cfg(test)]
 mod tests {
@@ -325,6 +502,20 @@ mod tests {
         assert_eq!(run(&["cat"], None, &[], 5.0, Some("hi")), (0, "hi".to_string()));
         assert_eq!(run(&["sleep", "5"], None, &[], 0.2, None).0, 124);
         assert_eq!(run(&["/no/such/program"], None, &[], 1.0, None).0, 127);
+    }
+
+    #[test]
+    fn iso_time_matches_python() {
+        // datetime.fromtimestamp(1765880000.1239, timezone.utc).isoformat(timespec="milliseconds")
+        assert_eq!(utc_iso(1765880000.1239), "2025-12-16T10:13:20.123+00:00");
+        assert_eq!(utc_iso(951782400.0), "2000-02-29T00:00:00.000+00:00");
+    }
+
+    #[test]
+    fn finds_en_address() {
+        let text = "lo0: flags=8049<UP>\n\tinet 127.0.0.1 netmask 0xff000000\nutun0: flags\n\tinet 10.8.0.2\nen0: flags=8863<UP>\n\tether aa\n\tinet 192.168.0.7 netmask 0xffffff00\n";
+        assert_eq!(en_address(text).as_deref(), Some("192.168.0.7"));
+        assert_eq!(en_address("en1: x\n\tinet 169.254.1.2 netmask\n"), None);
     }
 
     #[test]

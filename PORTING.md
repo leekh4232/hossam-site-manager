@@ -31,6 +31,15 @@ Python + PySide6 판을 「Rust 상주 프로세스 `hsm` + Qt 관리 창(C++)�
 - 아이콘이 메뉴 막대에 올라간 것은 손쉬운 사용 API 로 확인함(`status menu`, 툴팁 `Hossam Site Manager`, 36×24). 화면 캡처는 이 실행 환경에 화면 기록 권한이 없어 검게 나와 쓰지 못함
 - 사이트·Caddy·앱 관리가 채워지면 스레드와 자료가 늘어남. 묶음 A 가 끝날 때 같은 방법으로 다시 잼
 
+### 묶음 A 실측
+
+- 2026-12-16, 맥(Apple Silicon), `rust/tests/manager_e2e.py` 로 `hsm run` 을 임시 HOME·임시 데이터 폴더·포트 4690, `HSM_NO_TRAY=1` 로 띄움. 값은 `hsm` 프로세스 하나(Caddy·Python·Node 자식은 뺌)
+- 사이트 없음(Caddy 가 뜬 뒤): `footprint -p` 19MB, RSS 24,848KB
+- 사이트 3개가 뜬 상태(정적 HTTPS+CA, Flask, Express): `footprint -p` 20MB(phys_footprint_peak 20MB), RSS 26,064KB
+- 시험 전체를 거친 첫 관리자의 `/usr/bin/time -l` `peak memory footprint`: 21,184,992 바이트. 같은 줄의 `maximum resident set size`(90MB)는 자식 프로세스까지 들어간 값이라 기준으로 쓰지 않음
+- 트레이를 켜면 AppKit 몫(시제품 실측 약 13MB)이 더해짐. 트레이를 켠 상태는 묶음 B 를 합친 뒤 잼
+- 실행 파일 크기: 1,152,976 바이트(release, LTO, strip. 시제품 489,872 에서 ring·관리자 코드만큼 늘어남)
+
 ## 도구
 
 ### 버전
@@ -116,6 +125,8 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 | `serde`, `serde_json`(`preserve_order`) | JSON 전체 | 사실상 표준. `preserve_order` 로 sites.json 의 항목 순서를 지킴 |
 | `sha2`(기본 기능 끔) | 자동 시작·중복 실행 이름, Caddy 체크섬(SHA-512), 업데이트 해시 | 작고 순수 Rust |
 | `getrandom` | 관리자 토큰 | OS 난수만 부르는 작은 크레이트 |
+| `ring` | 인증서 서명 확인(RSA, ECDSA P-256·P-384, Ed25519), 개인 키에서 공개 키 계산(키 짝 확인) | 검증된 암호 구현 하나로 둘 다 됨. X.509·PEM 해석은 `tls.rs` 가 직접 함(필요한 항목만) |
+| `libc`(맥) | 프로세스 묶음 끝내기(`killpg`), 살아 있는지(`kill 0`), 신호 처리(`signal`, `pipe`) | 함수 선언만 있음 |
 | `objc2`, `objc2-foundation`, `objc2-app-kit`(맥) | 트레이 | 필요한 클래스만 기능으로 켬. 기본 기능은 꺼서 다른 프레임워크를 끌어오지 않음 |
 | `windows-sys`(Windows) | 트레이, 이후 Windows API | 함수 선언만 있는 얇은 바인딩 |
 
@@ -131,7 +142,8 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 
 - 묶음마다 `rust/hsm/Cargo.toml` 의 자기 칸(`# ---- 묶음 A` 등)에만 적어 합칠 때 줄이 겹치지 않게 함
 - 이 표에 한 줄을 더하고 release 크기와 `peak memory footprint` 변화를 적음
-- 인증서 검사(`tls.rs`)는 크레이트가 필요할 수 있음. 후보: `x509-parser`(만료일), `rustls-webpki` + `rustls-pki-types`(CA 서명 확인), 키 짝 확인용 `ring`. 상주 메모리에 들어가므로 묶음 A 가 크기와 메모리를 재고 고름
+- 인증서 검사(`tls.rs`)는 `ring` 하나로 정함. DER 해석은 직접 해서 `x509-parser`·`rustls-webpki` 를 넣지 않음
+- `ring` 은 C 코드를 빌드하므로 맥에서 `cargo check --target x86_64-pc-windows-msvc` 가 `assert.h` 를 찾지 못해 멈춤. Windows 확인은 Windows 컴퓨터나 CI(windows-latest)에서 함
 
 ## 모듈 대응
 
@@ -141,15 +153,15 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 |---|---|---|---|
 | `__init__.py`(`__version__`) | `main.rs` 의 `VERSION`(`Cargo.toml` 의 version) | 됨 | - |
 | `__main__.py`, `cli.py` | `main.rs`, `cli.rs` | `run`·`help` 만 | B |
-| `util.py` | `util.rs` | 경로·오류·설정·JSON 쓰기·`run`·`append_log` 됨. `ensure_data_dir`·`is_port_free`·`lan_host` 남음 | A |
-| `sites.py` | `sites.rs` | 형(`Site`, `Kind`, `State`, `Auth`, `Tls`, `Ca`)과 포트 함수 됨. `check_site` 남음 | A |
-| `server.py` | `server.rs` | 됨(HTTP·토큰·크기 제한·shutdown). `ensure_data_dir`, 신호(SIGTERM·SIGINT) 처리, Windows `SetDllDirectoryW` 남음 | A |
-| `manager.py` | `manager.rs` | 입구(`call`, `start`, `stop`)와 모듈 연결만 | A |
-| `proc.py` | `proc.rs` | 빈 뼈대 | A |
-| `runtime.py` | `runtime.rs` | 빈 뼈대 | A |
-| `caddy.py` | `caddy.rs` | 빈 뼈대 | A |
-| `tls.py` | `tls.rs` | 빈 뼈대 | A |
-| `watch.py` | `watch.rs` | 빈 뼈대 | A |
+| `util.py` | `util.rs` | 됨(`ensure_data_dir`, `is_port_free`, `lan_host`, `which`, 로컬 HTTP 요청 `http_request` 더함) | A |
+| `sites.py` | `sites.rs` | 됨(`check_site` 는 Python 과 같은 순서·문구. `Site::to_map`·`from_map`, `normpath` 더함) | A |
+| `server.py` | `server.rs` | 됨(신호 처리, 옛 트레이 등록 지우기, 화면 세션 확인 포함). `SetDllDirectoryW` 는 PyInstaller 묶음 때문이라 옮기지 않음 | A |
+| `manager.py` | `manager.rs` | 됨. Apache 는 묶음 C 를 합칠 때까지 대역(`apache_link`) | A |
+| `proc.py` | `proc.rs` | 됨 | A |
+| `runtime.py` | `runtime.rs` | 됨 | A |
+| `caddy.py` | `caddy.rs` | 됨 | A |
+| `tls.py` | `tls.rs` | 됨(Python 의 `cryptography` 대신 DER 직접 해석 + `ring`) | A |
+| `watch.py` | `watch.rs` | 됨 | A |
 | `client.py` | `client.rs` | 관리 창 띄우기만 | B |
 | `tools.py` | `tools.rs` | 빈 뼈대 | B |
 | `mcp.py` | `mcp.rs` | 빈 뼈대 | B |
@@ -353,6 +365,9 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 - 분량: 약 1,380줄(manager 464, caddy 180, proc 168, util 152, runtime 131, sites 100, server 88, tls 69, watch 28)
 - 핵심: 사이트 명령 10개, Caddy 내려받기·설정·관리 API, 자식 프로세스(5분 안 5번 종료면 멈춤, 남은 프로세스 정리), Flask 가상 환경·npm 설치, 코드 바뀜 감시, 신호 처리
 - 끝나면 `tests/test_e2e.py` 와 같은 순서로 실제 사이트를 띄워 확인하고 상주 메모리를 다시 잼
+- 상태: 끝남(2026-12-16). `python3 rust/tests/manager_e2e.py rust/target/release/hsm` 이 `test_e2e.py` 의 순서를 HTTP 로 따라 함(CLI 가 묶음 B 라 「켜는 명령 뒤 45초까지 기다림」만 흉내냄, `test_mcp` 는 뺌). 11단계 모두 통과
+- Python 과 다른 점: `sites.json` 을 읽지 못하면 사이트 명령을 모두 그 까닭으로 거절함(Python 은 빈 목록으로 시작해, 사이트를 하나 더하면 망가진 파일을 덮어씀)
+- 묶음 B 를 합치면 `manager_e2e.py` 대신 `tests/test_e2e.py` 를 Rust 실행 파일로 돌리게 바꿈
 
 ### 묶음 B. 명령·연결·트레이
 

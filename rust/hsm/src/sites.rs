@@ -2,13 +2,15 @@
 //!
 //! 사이트 하나는 sites.json 의 객체 하나이며 Python 판이 쓴 파일을 그대로 읽고 씀.
 //! 모르는 항목은 `extra` 에 담아 두었다가 그대로 다시 씀(이후 버전이 더한 항목을 지우지 않게).
-#![allow(dead_code)] // 채우는 동안 아직 부르지 않는 함수가 있음
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+use crate::tls::{check_tls, read_ca};
+use crate::util::{HsmError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -136,9 +138,22 @@ impl Site {
         matches!(self.kind, Kind::Flask | Kind::Express)
     }
 
-    /// dir 과 root 를 합친 공개 폴더
+    /// dir 과 root 를 합친 공개 폴더(Python 의 os.path.normpath 처럼 . 과 .. 를 정리함)
     pub fn site_root(&self) -> PathBuf {
-        PathBuf::from(&self.dir).join(self.root.as_deref().unwrap_or("."))
+        normpath(&Path::new(&self.dir).join(self.root.as_deref().unwrap_or(".")))
+    }
+
+    /// JSON 객체로(sites.json 에 쓰는 꼴)
+    pub fn to_map(&self) -> Map<String, Value> {
+        match serde_json::to_value(self) {
+            Ok(Value::Object(m)) => m,
+            _ => Map::new(),
+        }
+    }
+
+    /// check_site 를 통과한 객체만 넘김. 형이 맞지 않으면 오류
+    pub fn from_map(m: Map<String, Value>) -> Result<Site> {
+        serde_json::from_value(Value::Object(m)).map_err(|e| HsmError(format!("사이트 설정을 읽지 못함: {e}")))
     }
 
     /// 바깥에 여는 포트(사이트 포트, CA 내려받기 포트)
@@ -156,10 +171,161 @@ impl Site {
     }
 }
 
-// 아래는 sites.py 에서 옮길 것. 묶음 A(PORTING.md) 몫
-// check_site(검사 문구는 Python 과 글자까지 같게), _RESERVED 이름 검사, _inside·_abs 경로 검사.
-// 주의: Python 은 잘못된 형(예: port 가 글자)을 check_site 에서 「포트는 1024~65535」로 알림.
-// Site 로 바로 역직렬화하면 serde 오류가 나므로, 바꾸는 요청은 Value 로 덧씌운 뒤 형을 검사해 같은 문구로 알려야 함
+/// Python 의 os.path.normpath: 빈 칸·. 을 지우고 .. 는 앞 이름과 함께 지움(파일 시스템은 보지 않음)
+pub fn normpath(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out: Vec<Component> = Vec::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => match out.last() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => out.push(c),
+            },
+            _ => out.push(c),
+        }
+    }
+    if out.is_empty() {
+        return PathBuf::from(".");
+    }
+    out.iter().collect()
+}
+
+/// Python 의 \w(유니코드)
+fn word(c: char) -> bool {
+    c == '_' || c.is_alphanumeric()
+}
+
+/// re.A 를 준 \w(ASCII 만)
+fn ascii_word(c: char) -> bool {
+    c == '_' || c.is_ascii_alphanumeric()
+}
+
+fn is_int(v: Option<&Value>, low: i64, high: i64) -> bool {
+    // JSON 의 정수만(true·5.0 은 아님). Python 의 type(v) is int
+    v.and_then(Value::as_i64).is_some_and(|n| (low..=high).contains(&n)) && v.is_some_and(|v| v.is_i64() || v.is_u64())
+}
+
+/// 사이트 폴더 안의 상대 경로
+fn inside(v: Option<&Value>) -> bool {
+    let Some(rel) = v.and_then(Value::as_str) else { return false };
+    let drive = rel.len() >= 2 && rel.as_bytes()[1] == b':' && rel.as_bytes()[0].is_ascii_alphabetic();
+    !Path::new(rel).is_absolute() && !rel.starts_with('/') && !rel.starts_with('\\') && !drive && !rel.split(['\\', '/']).any(|p| p == "..")
+}
+
+fn abs(v: Option<&Value>) -> bool {
+    v.and_then(Value::as_str).is_some_and(|p| Path::new(p).is_absolute())
+}
+
+fn text<'a>(m: &'a Map<String, Value>, k: &str) -> &'a str {
+    m.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+/// 앱에 넘기는 이름이라 vars 로 덮을 수 없음
+fn reserved(name: &str) -> bool {
+    let up = name.to_ascii_uppercase();
+    ["PORT", "HOST", "APP_ENV", "SITE_ID", "SITE_UNIT", "SECRETS_DIR", "DATA_DIR", "NODE_ENV"].contains(&up.as_str()) || up.starts_with("HSM_")
+}
+
+fn valid_id(id: &str) -> bool {
+    let b = id.as_bytes();
+    (2..=32).contains(&b.len())
+        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+        && b[1..].iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+/// 모듈:속성, 예: wsgi:app. [A-Za-z_][\w.]*:[A-Za-z_]\w*
+fn valid_flask_entry(e: &str) -> bool {
+    let Some((module, attr)) = e.split_once(':') else { return false };
+    let first = |s: &str| s.chars().next().is_some_and(|c| c == '_' || c.is_ascii_alphabetic());
+    first(module) && module.chars().all(|c| word(c) || c == '.') && first(attr) && attr.chars().all(word)
+}
+
+/// \w[\w./-]*\.(m?js|cjs)
+fn valid_js_entry(e: &str) -> bool {
+    let ok_ext = [".js", ".mjs", ".cjs"].iter().any(|x| e.len() > x.len() && e.ends_with(x));
+    ok_ext && e.chars().next().is_some_and(word) && e.chars().all(|c| word(c) || matches!(c, '.' | '/' | '-'))
+}
+
+/// 사이트 설정 검사. 문구는 Python 판과 글자까지 같음
+pub fn check_site(s: &Map<String, Value>) -> Result<()> {
+    fn must(ok: bool, message: impl Into<String>) -> Result<()> {
+        if ok { Ok(()) } else { Err(HsmError(message.into())) }
+    }
+    let id = s.get("id").and_then(Value::as_str);
+    must(id.is_some_and(valid_id), "이름은 영문 소문자·숫자·- 로 2~32자")?;
+    let kind = text(s, "kind");
+    must(["static", "flask", "express", "php"].contains(&kind), "종류는 static, flask, express, php 중 하나")?;
+    let dir_shown = match s.get("dir") {
+        Some(Value::String(d)) => d.clone(),
+        Some(Value::Null) | None => "None".into(),
+        Some(v) => v.to_string(),
+    };
+    must(abs(s.get("dir")) && Path::new(text(s, "dir")).is_dir(), format!("사이트 폴더가 없음(절대 경로로 적음): {dir_shown}"))?;
+    must(is_int(s.get("port"), 1024, 65535), "포트는 1024~65535")?;
+    must(s.get("lan").is_some_and(Value::is_boolean), "lan 은 true 또는 false")?;
+    must(is_int(s.get("maxBodyMB"), 1, 1_000_000_000), "요청 크기 제한은 1 이상의 정수(MB)")?;
+    let has_app = matches!(kind, "flask" | "express");
+    let dir = text(s, "dir");
+    if !has_app {
+        must(inside(s.get("root")), "공개 폴더는 사이트 폴더 안의 상대 경로")?;
+        let root = normpath(&Path::new(dir).join(text(s, "root")));
+        must(root.is_dir(), format!("공개 폴더가 없음: {}", root.display()))?;
+    } else {
+        let entry = s.get("entry").and_then(Value::as_str);
+        if kind == "flask" {
+            must(entry.is_some_and(valid_flask_entry), "진입점은 모듈:속성 형식, 예: wsgi:app")?;
+        } else {
+            must(inside(s.get("entry")) && entry.is_some_and(valid_js_entry), "진입점은 사이트 폴더 안의 js 파일, 예: server.js")?;
+            let file = Path::new(dir).join(entry.unwrap_or(""));
+            must(file.is_file(), format!("진입점 파일이 없음: {}", file.display()))?;
+        }
+        must(s.get("reload").is_none_or(Value::is_boolean), "reload 는 true 또는 false")?;
+        must(!s.contains_key("dataDir") || inside(s.get("dataDir")), "데이터 폴더는 사이트 폴더 안의 상대 경로")?;
+    }
+    if kind != "static" {
+        must(is_int(s.get("maxConcurrent"), 1, 1_000_000_000), "동시 요청 제한은 1 이상의 정수")?;
+        if let Some(Value::Object(vars)) = s.get("vars") {
+            for (k, v) in vars {
+                let name_ok = k.chars().next().is_some_and(|c| c == '_' || c.is_ascii_alphabetic()) && k.chars().all(ascii_word);
+                must(name_ok && !reserved(k), format!("환경 변수로 쓸 수 없는 이름: {k}"))?;
+                must(v.as_str().is_some_and(|t| !t.contains(['\0', '\r', '\n'])), format!("환경 변수 값은 줄바꿈 없는 글자: {k}"))?;
+            }
+        }
+    }
+    // Python 의 참·거짓: 없음·null·빈 객체는 거짓
+    let truthy = |v: Option<&Value>| match v {
+        None | Some(Value::Null) => false,
+        Some(Value::Object(m)) => !m.is_empty(),
+        Some(Value::String(t)) => !t.is_empty(),
+        Some(Value::Bool(b)) => *b,
+        Some(_) => true,
+    };
+    let (tls, ca) = (s.get("tls"), s.get("ca"));
+    must(truthy(tls) || !truthy(ca), "CA 공유는 HTTPS 를 켠 사이트에만 씀")?;
+    if truthy(tls) {
+        let t = tls.and_then(Value::as_object);
+        must(t.is_some_and(|t| abs(t.get("cert")) && abs(t.get("key"))), "인증서와 키는 절대 경로")?;
+        let t = t.unwrap();
+        check_tls(text(t, "cert"), text(t, "key"))?;
+    }
+    if truthy(ca) {
+        let c = ca.and_then(Value::as_object);
+        let port = s.get("port").and_then(Value::as_i64);
+        must(
+            c.is_some_and(|c| is_int(c.get("port"), 1024, 65535) && c.get("port").and_then(Value::as_i64) != port),
+            "CA 공유 포트는 사이트 포트와 다른 1024~65535",
+        )?;
+        let c = c.unwrap();
+        must(abs(c.get("cert")), "CA 인증서는 절대 경로")?;
+        let t = tls.and_then(Value::as_object).unwrap();
+        read_ca(text(c, "cert"), text(t, "cert"), text(t, "key"))?;
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
@@ -176,5 +342,28 @@ mod tests {
         assert_eq!(back["future"]["x"], 1);
         assert_eq!(back["maxBodyMB"], 5);
         assert!(back.get("innerPort").is_none());
+    }
+
+    #[test]
+    fn name_and_entry_rules() {
+        assert!(valid_id("web") && valid_id("a-1") && !valid_id("../x") && !valid_id("A1") && !valid_id("x"));
+        assert!(valid_flask_entry("wsgi:app") && valid_flask_entry("pkg.mod:create") && !valid_flask_entry("wsgi") && !valid_flask_entry("1:a"));
+        assert!(valid_js_entry("server.js") && valid_js_entry("src/app.mjs") && !valid_js_entry("server.ts") && !valid_js_entry(".js"));
+        assert!(inside(Some(&Value::from("public"))) && !inside(Some(&Value::from("../x"))) && !inside(Some(&Value::from("/abs"))));
+        assert!(reserved("port") && reserved("HSM_X") && !reserved("GREETING"));
+        assert_eq!(normpath(Path::new("/a/b/../c/./d")), PathBuf::from("/a/c/d"));
+    }
+
+    #[test]
+    fn checks_in_python_order() {
+        let mut m = serde_json::json!({"id": "../x", "kind": "static"}).as_object().unwrap().clone();
+        assert_eq!(check_site(&m).unwrap_err().0, "이름은 영문 소문자·숫자·- 로 2~32자");
+        m.insert("id".into(), "web".into());
+        m.insert("kind".into(), "ruby".into());
+        assert_eq!(check_site(&m).unwrap_err().0, "종류는 static, flask, express, php 중 하나");
+        m.insert("kind".into(), "static".into());
+        m.insert("dir".into(), "/".into());
+        m.insert("port".into(), Value::from(5.0));
+        assert_eq!(check_site(&m).unwrap_err().0, "포트는 1024~65535");
     }
 }
