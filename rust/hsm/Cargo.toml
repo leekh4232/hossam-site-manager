@@ -1,7 +1,7 @@
 [package]
 name = "hsm"
 # 프로그램 버전은 hsm/__init__.py 와 같게 맞춤(업데이트가 이 값으로 비교함)
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 publish = false
 

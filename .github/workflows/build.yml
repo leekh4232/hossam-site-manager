@@ -23,10 +23,10 @@ on:
 
 env:
   QT_VERSION: "6.12.1"
-  # Windows 판을 릴리스에 붙일지. Windows 에서 확인을 마치기 전까지는 "false" 로 둠
+  # Windows 판을 릴리스에 붙일지. 0.6.1 부터 Windows 에서 확인을 마쳐 "true"
   # "false": 태그 빌드에서 Windows zip 은 아티팩트로만 올리고 릴리스에는 맥 zip 만 붙임. Windows 빌드가 실패해도 맥 릴리스는 나감
   # "true" : 릴리스에 Windows zip 도 붙임. 이때는 Windows 빌드가 실패하면 릴리스도 멈춤
-  RELEASE_WINDOWS: "false"
+  RELEASE_WINDOWS: "true"
 
 jobs:
   # 빌드할지 정함. contains() 는 대소문자를 가리지 않는 부분 일치라 build.yml, rebuild 같은 낱말도 빌드를 부름

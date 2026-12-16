@@ -59,10 +59,10 @@ AI는 도구 설명을 읽는 데도 토큰을 씁니다. 짧은 일 하나만 �
 
 ### 윈도우
 
-- 0.6.0 윈도우용은 아직 없고 준비하고 있습니다. 그때까지는 [0.5.0 릴리스](https://github.com/leekh4232/hossam-site-manager/releases/tag/v0.5.0)에서 받습니다.
+- 0.6.1부터 윈도우용도 맥과 같은 Rust·Qt 판으로 나옵니다.
 - `hossam-site-manager-windows-x64.zip`을 풀어 `Hossam Site Manager` 폴더를 원하는 곳에 두고 안에 있는 `Hossam Site Manager.exe`를 실행합니다.
 - SmartScreen 창이 뜨면 「추가 정보」를 누른 뒤 「실행」을 누릅니다.
-- 윈도우에서는 아직 시험하지 않았습니다.
+- 윈도우 11 x64에서 시험했습니다. 처음 실행하면 트레이 아이콘이 작업 표시줄의 숨겨진 아이콘(^) 안에 들어갑니다.
 
 ### 따로 필요한 프로그램
 
@@ -187,7 +187,7 @@ cargo test --release --manifest-path rust/Cargo.toml
 
 버전은 `hsm/__init__.py`의 `__version__` 한 곳에서 정하고 관리 창이 이 값을 읽습니다. `rust/hsm/Cargo.toml`의 `version`도 같은 번호로 맞춥니다. 태그 빌드가 두 값이 태그와 같은지 확인합니다.
 
-새 버전을 내려면 두 파일의 버전을 올려 메시지에 `build`가 든 커밋을 만들고 같은 번호의 태그(`v0.6.0`)를 붙여 push합니다. GitHub가 같은 묶기 스크립트로 맥용을 만들어 릴리스에 붙입니다. 윈도우용은 `.github/workflows/build.yml` 맨 위의 `RELEASE_WINDOWS`를 `"true"`로 바꿔야 함께 붙습니다.
+새 버전을 내려면 두 파일의 버전을 올려 메시지에 `build`가 든 커밋을 만들고 같은 번호의 태그(`v0.6.0`)를 붙여 push합니다. GitHub가 같은 묶기 스크립트로 맥용과 윈도우용을 만들어 릴리스에 붙입니다. 윈도우용을 빼려면 `.github/workflows/build.yml` 맨 위의 `RELEASE_WINDOWS`를 `"false"`로 바꿉니다.
 
 GitHub Actions는 push한 커밋 메시지에 `build`가 있을 때만 맥·윈도우를 빌드합니다. 대소문자를 가리지 않는 부분 일치라 `build.yml`, `rebuild`처럼 `build`가 든 낱말도 빌드를 부릅니다. 그 커밋에 `v*` 태그도 붙여 push하면 시험을 돌리고 릴리스까지 하며, `build`가 없는 커밋은 태그가 있어도 빌드하지 않습니다. 릴리스 때는 브랜치와 태그를 `git push --atomic origin main v0.6.1`처럼 한 번에 push해야 빌드가 한 번만 돕니다. 자세한 규칙은 `CLAUDE.md`에 있습니다.
 
