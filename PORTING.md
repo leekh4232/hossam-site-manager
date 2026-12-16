@@ -506,3 +506,15 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 - MCP 등록: 창의 「MCP 등록」 → `claude mcp get hsm`, `codex mcp get hsm` 에 `hsm.exe mcp` 가 보임
 - 편집기: 사이트 메뉴의 VS Code로 열기, Claude Code로 열기(새 콘솔 창)
 - 업데이트: `update_check` → `target` 이 묶음 폴더, `update_install` → PowerShell 보조 스크립트가 바꾸고 앱을 다시 엶. 실패하면 `update-error.txt`
+
+### 배포 전 확인(맥에서 2026-12-16 에 한 방법)
+
+맥에서는 묶은 앱으로 아래를 모두 통과함. Windows 에서도 임시 `HOME`·`HSM_DATA_DIR`, 다른 포트(관리자 4790, 사이트 24931~24936)로 같은 순서로 함.
+
+- 데이터 호환(0.5.0 → 새 판): v0.5.0 릴리스 zip 의 `hsm.exe` 로 static(lan·root·maxBodyMB·maxConcurrent·비밀번호), flask(vars 세 개·reload·dataDir), express(vars), HTTPS(tls), 꺼 둔 static 을 만들고 `update.json` 에 건너뛴 버전을 둔 뒤 끄고, 새 `hsm.exe manager start` → `list` 의 상태·`authUser`·`varNames` 차례가 같고 `sites.json` 이 바이트까지 그대로, 각 주소가 같은 답(비밀번호 사이트는 401, 맞는 비밀번호로 200)
+- 데이터 호환(새 판 → 0.5.0): 새 판으로 `update`(vars 값·maxBodyMB), `add`, `stop`, `start`, `update_skip` 을 한 뒤 끄고 0.5.0 으로 다시 켬 → 사이트마다 키 묶음이 같고(키 차례만 다름) 0.5.0 이 모두 읽어 같은 상태로 띄움. `config.json`·`token` 은 바뀌지 않음
+- 0.5.0 에서 업데이트: v0.5.0 zip 을 풀어 둔 사본으로 관리자를 켜고 `hsm\update.py` 의 `download`(로컬 파일을 넘기는 opener)와 `start_install` 을 새 zip 으로 부름 → 기다린 뒤 폴더가 바뀌고 `Hossam Site Manager.exe` 가 인자 없이 다시 뜨며, 창이 새 `hsm.exe run` 을 띄우고 켜져 있던 사이트가 다시 뜸(꺼 둔 것은 꺼진 채). `.old`·작업 폴더가 남지 않음
+- 새 판 설치 단계: 판 번호만 올린 묶음을 zip 으로 만들어 `update::start_install`(관리자·창 pid 둘)로 설치 → 둘이 끝난 뒤 바뀌고 다시 뜸. 받기는 GitHub 주소만 받으므로 맥에서는 임시 사본에 붙인 `#[ignore]` 시험으로 부름
+- 옛 자동 시작 등록: 0.5.0 이 쓰는 작업(`\hossam-site-manager\manager-<sha8>`)과 Run 값을 둔 채 새 `hsm.exe run` → Run 값만 지워지고 `list` 의 `autostart` 가 true, 작업이 가리키는 `hsm.exe` 경로가 새 묶음에 있음. `Hossam Site Manager.exe --tray` 는 관리자만 켜고 끝남
+- 알림: `HSM_NO_TRAY` 없이 켜고 flask 앱을 일부러 죽여(`restart` 뒤 5번 종료) error 로 만듦 → `hsm.exe` 가 살아 있고 `list` 가 답함. 맥은 알림이 실제로 보였는지 확인하지 못함
+- 마지막: 묶은 앱 안의 `hsm.exe` 로 `tests/test_e2e.py` 와 같은 확인(맥은 `rust/tests/run_e2e.py <hsm 경로>` 로 11개 통과)
