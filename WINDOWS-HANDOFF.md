@@ -29,6 +29,14 @@ CI를 두 번 돌렸고 두 번 모두 Qt를 받는 단계에서 멈췄습니다
 - 2회: 그 스크립트가 한글을 출력하다 `UnicodeEncodeError: 'charmap' codec can't encode characters`로 멈췄습니다. Windows 콘솔 인코딩이 cp1252이기 때문입니다.
   - 조치: 그 단계에 `PYTHONUTF8: "1"`을 넣었습니다. 고친 뒤에는 아직 돌려 보지 않았습니다.
 
+### 태그 빌드에서 Rust 시험 2개 실패
+
+`v0.6.0` 태그 빌드(run 49698751495)에서는 Windows가 Qt 받기 전 시험 단계까지 갔습니다. Python 시험은 47개 통과, 25개 건너뜀이었고 Rust 시험은 38개 통과, 2개 실패였습니다. 맥 릴리스는 그대로 나갔습니다.
+
+- `rust/hsm/src/cli.rs` 169번째 줄 `cli::tests::parses_like_python`: 시험이 `dir`를 `/a/c`로 기대하는데 Windows에서는 `D:\a\c`가 나옵니다. 경로를 절대 경로로 바꾸는 부분이 운영체제마다 달라서 생기는 차이로 보입니다.
+- `rust/hsm/src/sites.rs` 393번째 줄 `sites::tests::checks_in_python_order`: 「포트는 1024~65535」를 기대하는데 「사이트 폴더가 없음(절대 경로로 적음): /」가 먼저 나옵니다. Windows에서는 `/`가 절대 경로가 아니라서 검사 차례가 달라진 것으로 보입니다.
+- 두 시험 모두 시험 안의 경로가 맥 기준이라 생긴 것으로 보입니다. 프로그램 동작인지 시험의 문제인지는 Windows에서 확인해야 합니다.
+
 ## 이어서 할 차례
 
 1. Qt 받기: CI를 수동으로 실행하거나(「맥만 빌드함」은 끔), Windows 컴퓨터에서 `python window/tools/fetch_qt_windows.py 6.12.1 C:\Qt`를 실행합니다.
