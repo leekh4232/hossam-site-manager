@@ -366,7 +366,14 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 - 파일: `apache.rs`, `httpdconf.rs`, `php.rs`, `detect.rs`
 - 분량: 약 1,130줄(apache 643, php 289, httpdconf 124, detect 70)
 - 핵심: Apache 도구 6개와 PHP 도구 4개, 사이트용 Apache 설정(`apply_sites`, `site_state`, `listing` 은 묶음 A 의 manager 가 부름), 창용 새 경로(`host_check`, `host_add`, `php_schema`, `detect`)
-- `apply_sites`·`site_state`·`listing`·`reload` 의 함수 모양은 묶음 A 와 먼저 맞춤(인자는 `&[Site]`, `&Site`)
+- 묶음 A 의 manager 가 부르는 함수는 `apache.rs` 에 아래 모양 그대로 둠(`pub`)
+  - `fn apply_sites(sites: &[Site]) -> Result<()>`: 켜 둔 PHP 사이트(검사를 통과한 것)만 받음. 파일 오류도 `HsmError` 로 바꿔 돌려줌
+  - `fn site_state(s: &Site) -> (State, Option<String>)`: Python 의 `("running", None)`·`("error", 까닭)`
+  - `fn listing() -> Option<serde_json::Value>`: `{running, vhosts}`, Apache 가 없으면 None
+  - `fn reload() -> Result<()>`
+  - `Site`, `State` 는 `crate::sites`, `Result` 는 `crate::util`
+- 합치기 전까지 묶음 A 는 `manager.rs` 안의 임시 대역(`apache_link`)을 부름. 합칠 때 대역을 지우고 `crate::apache` 로 바꿈
+- 바꾸는 Apache·PHP 명령(`apache_control`, `apache_settings`, `apache_module`, `vhost`, `vhost_remove`, `php_settings`, `php_connect`, `php_extension`)은 `manager::call` 이 사이트 명령과 같은 잠금을 쥐고 `apache::call`·`php::call` 을 부름(Python 의 `_lock`). 그래서 이 모듈 안에서 manager 를 다시 부르면 안 됨
 
 ### 겹침을 막는 약속
 
@@ -374,24 +381,27 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 - 공통 형(`util::HsmError`, `util::Result`, `bail!`, `util::paths`, `util::Config`, `sites::Site` 등)을 바꿔야 하면 묶음 A 가 바꾸고 다른 묶음에 알림
 - 각 묶음은 자기 파일의 `#![allow(dead_code)]` 를 다 채운 뒤 지움
 
-## 정할 것
+## 정한 것
+
+기준은 「옛 판에서 사용자가 보던 것과 같게」임.
 
 ### 트레이 「앱 종료 (사이트는 계속 열림)」
 
-- 트레이가 관리자 프로세스에 있어, 이 항목으로 프로세스를 끝내면 사이트도 꺼짐
-- 시제품은 이름을 그대로 두고 아이콘만 내림(관리자와 사이트는 계속 돎). 다시 보이게 하려면 다음 로그인이나 관리자 재시작이 필요함
-- 고를 것: 이름을 「트레이 아이콘 숨기기」로 바꿈, 항목을 뺌, 지금처럼 둠
+- 이름을 그대로 둠. 누르면 트레이 아이콘을 내리고, 떠 있는 관리 창도 닫게 함. 관리자와 사이트는 계속 돎
+- 사용자가 앱을 다시 열면(관리 창 실행) 트레이 아이콘이 다시 뜸. 창이 뜰 때 부르는 HTTP 경로 `tray_show`(`{}` → `{}`)를 새로 둠
+- 떠 있는 창에 보내는 말(중복 실행 소켓)에 `open` 말고 `quit` 을 더함. 받으면 창이 닫힘
+- 묶음 B(트레이)와 창 워커 몫. `tray_show` 는 묶음 B 가 `tray` 에 `call` 을 두고, 합칠 때 `manager::call` 의 모듈 연결에 한 줄 더함
 
 ### 옛 트레이 자동 시작 등록
 
-- 이미 설치한 컴퓨터에는 `….tray.plist`(맥), Run 키(Windows)가 남아 로그인 때 `Hossam Site Manager --tray` 를 부름
-- 제안: 창은 `--tray` 로 불리면 창 없이 관리자만 켜고 끝냄. `hsm run` 이 뜰 때 옛 트레이 등록을 지움(사용자 폴더의 LaunchAgents 파일을 관리자가 고치는 일임)
+- 창은 `--tray` 로 불리면 창 없이 `hsm manager start` 만 하고 끝냄
+- `hsm run` 이 뜰 때 HSM 이 만든 옛 트레이 등록만 지움: 맥 `~/Library/LaunchAgents/io.github.leekh4232.hossam-site-manager[-<sha8>].tray.plist`, Windows `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 의 `hossam-site-manager[-<sha8>]`(묶음 A `server.rs`)
 
 ### 시험용 트레이 끄기
 
-- `hsm run` 은 늘 트레이를 띄움. 시험은 `HSM_NO_TRAY=1` 로 끔
-- 실행 환경에 화면이 없을 때(CI) 저절로 끌지 정해야 함
+- `HSM_NO_TRAY=1` 을 그대로 둠
+- 화면 세션이 없으면 저절로 트레이를 띄우지 않음(묶음 A `server.rs`). 맥은 `CGSessionCopyCurrentDictionary` 가 비면, Windows 는 세션 0 이면 화면 세션이 없는 것으로 봄
 
-### 알림 권한(맥)
+### 맥 알림
 
-- 사이트 문제 알림을 `UNUserNotificationCenter` 로 보내면 처음 한 번 알림 권한을 물음. 지금 Qt 판의 알림과 같은 경험인지 확인해야 함
+- `UNUserNotificationCenter` 로 보냄. 묶은 뒤에 확인함(묶음 B)
