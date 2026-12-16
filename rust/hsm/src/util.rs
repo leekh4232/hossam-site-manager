@@ -450,7 +450,12 @@ pub fn which(name: &str) -> Option<PathBuf> {
 
 /// 로컬의 평문 HTTP 요청 하나. (상태 코드, 본문). Connection: close 로 보내 끝까지 읽음
 pub fn http_request(stream: &mut (impl std::io::Read + Write), method: &str, path: &str, body: Option<&str>) -> std::io::Result<(u16, String)> {
-    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
+    http_request_host(stream, "localhost", method, path, body)
+}
+
+/// Host 머리글을 정해 보냄. Caddy 의 TCP 관리 API 는 듣는 주소와 같은 Host(127.0.0.1:포트)만 받음
+pub fn http_request_host(stream: &mut (impl std::io::Read + Write), host: &str, method: &str, path: &str, body: Option<&str>) -> std::io::Result<(u16, String)> {
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
     if let Some(b) = body {
         head += &format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len());
     } else if method != "GET" {

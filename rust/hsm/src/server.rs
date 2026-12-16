@@ -61,6 +61,7 @@ pub fn serve() -> util::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| HsmError(format!("포트 {port} 를 열지 못함: {e}")))?;
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            no_inherit(&stream);
             let token = token.clone();
             std::thread::spawn(move || {
                 let _ = handle(stream, &token);
@@ -89,6 +90,18 @@ pub fn serve() -> util::Result<()> {
     Ok(())
 }
 
+/// Windows 에서 받은 연결이 요청 처리 중에 띄운 Caddy·앱에 물려지지 않게 함. 물려지면 관리자가 연결을 닫아도
+/// 상대가 답의 끝을 받지 못함(첫 사이트를 더할 때 add 가 120초 뒤 timed out 으로 끝났음)
+#[cfg(windows)]
+fn no_inherit(stream: &TcpStream) {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    unsafe { SetHandleInformation(stream.as_raw_socket() as _, HANDLE_FLAG_INHERIT, 0) };
+}
+
+#[cfg(not(windows))]
+fn no_inherit(_: &TcpStream) {}
+
 fn reply(stream: &mut TcpStream, status: u16, value: &Value) -> std::io::Result<()> {
     let body = serde_json::to_vec(value).unwrap_or_default();
     let reason = match status {
@@ -110,7 +123,9 @@ fn reply(stream: &mut TcpStream, status: u16, value: &Value) -> std::io::Result<
 
 fn handle(mut stream: TcpStream, token: &str) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(30)))?;
-    let mut reader = BufReader::new(stream.try_clone()?);
+    let clone = stream.try_clone()?;
+    no_inherit(&clone);
+    let mut reader = BufReader::new(clone);
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let mut parts = line.split_whitespace();

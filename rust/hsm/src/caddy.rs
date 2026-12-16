@@ -40,7 +40,8 @@ fn admin_once(method: &str, path: &str, body: Option<&str>, timeout: f64) -> std
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], util::config().port + 1));
     let mut s = std::net::TcpStream::connect_timeout(&addr, t.unwrap())?;
     s.set_read_timeout(t)?;
-    util::http_request(&mut s, method, path, body)
+    // Host: localhost 는 Caddy 가 403(host not allowed)으로 거절함(Python 판의 http.client 처럼 주소:포트를 보냄)
+    util::http_request_host(&mut s, &addr.to_string(), method, path, body)
 }
 
 fn admin(method: &str, path: &str, body: Option<&Value>, timeout: f64) -> std::io::Result<(u16, String)> {

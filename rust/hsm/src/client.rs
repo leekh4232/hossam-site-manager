@@ -141,6 +141,34 @@ pub fn detach(cmd: &mut Command) {
     }
 }
 
+/// 떨어진 프로세스를 띄움. Windows 는 띄우는 동안만 이 프로세스의 표준 입출력 핸들을 물려주지 않음.
+/// Rust 는 물려줄 수 있는 핸들을 모두 넘겨, 부른 쪽(Python subprocess, AI 도구)의 출력 파이프가 관리자에 남아
+/// 부른 쪽이 출력 끝을 받지 못하고 관리자가 끝날 때까지 기다림(Python 판은 close_fds 로 막혀 있었음)
+pub fn spawn_detached(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    detach(cmd);
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{GetHandleInformation, HANDLE_FLAG_INHERIT, SetHandleInformation};
+        use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+        let mut saved = Vec::new();
+        for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            let h = unsafe { GetStdHandle(which) };
+            let mut flags = 0u32;
+            if !h.is_null() && unsafe { GetHandleInformation(h, &mut flags) } != 0 && flags & HANDLE_FLAG_INHERIT != 0 {
+                unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) };
+                saved.push(h);
+            }
+        }
+        let child = cmd.spawn();
+        for h in saved {
+            unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };
+        }
+        child
+    }
+    #[cfg(not(windows))]
+    cmd.spawn()
+}
+
 pub fn start_up() -> Result<()> {
     if is_up()? {
         return Ok(());
@@ -154,8 +182,7 @@ pub fn start_up() -> Result<()> {
         let mut c = Command::new(&cmd[0]);
         c.args(&cmd[1..]).current_dir(util::data()).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
         util::child_env(&mut c, &[]);
-        detach(&mut c);
-        c.spawn()?;
+        spawn_detached(&mut c)?;
     }
     // 첫 실행이면 토큰을 아직 만드는 중이라 오류가 날 수 있어 뜰 때까지 다시 물음
     until(|| Ok(is_up().unwrap_or(false)), 20.0, &format!("관리자가 뜨지 않음. {} 를 확인", paths::manager_log().display()))
@@ -208,8 +235,7 @@ pub fn spawn_window(args: &[&str]) -> Result<()> {
     let mut c = Command::new(exe);
     c.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     util::child_env(&mut c, &[]);
-    detach(&mut c);
-    c.spawn()?;
+    spawn_detached(&mut c)?;
     Ok(())
 }
 
