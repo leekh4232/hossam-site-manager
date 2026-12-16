@@ -134,7 +134,7 @@ window/tools/package_windows.ps1 -Qt C:\Qt\6.12.1\msvc2022_64 -Window "build/win
 | 묶음 크기(창만) | macdeployqt 그대로 54MB → 플러그인을 빼고 arm64 만 남겨 24MB, zip 10.3MB |
 | 전체 묶음(창 + hsm 7cb5e6e + 자산) | 26MB(26,520KB), zip 11.2MB(11,168,231바이트) |
 | 묶은 앱의 hsm(트레이 포함, 정적 사이트 3개) | 창이 떠 있을 때 15MB, 창을 닫고 10초 뒤 15MB(2회 같음). Caddy 자식은 뺌 |
-| 묶은 앱의 창 프로세스(같은 조건) | 53MB(2회 같음). 실행 26초 뒤, 관리자를 끈 뒤에 잼. 측정 스크립트가 창 대신 `time` 을 잡아 최대치는 얻지 못함 |
+| 묶은 앱의 창 프로세스(같은 조건) | 실행 10초 뒤 53MB, `/usr/bin/time -l` 의 peak memory footprint 55,805,104바이트(약 56MB). 0.6.0 묶음, 관리자가 켜진 상태 |
 | 창 메모리, 사이트 3개 목록 | 현재 footprint 53MB, `/usr/bin/time -l` 의 peak memory footprint 56MB |
 | 같은 조건의 지금 앱(0.5.0 묶음) | 현재 footprint 82MB, peak 86MB |
 | 0.5.0 상주(창을 연 적 없는 `--tray`, 사이트 없음) | 트레이 화면 프로세스 56MB(2회째, 1회째 57MB), 관리자 `hsm run` 35MB(2회 같음). Caddy 자식은 뺌 |
