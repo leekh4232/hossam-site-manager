@@ -29,7 +29,7 @@
     <div class="hero__text">
       <h1>내 컴퓨터의 사이트를 한 창에서</h1>
       <p class="lead">HTML, Flask, Express, PHP 사이트를 띄우고 Apache까지 관리합니다. Claude Code나 Codex에 말로 시켜도 됩니다.</p>
-      <div class="actions"><a class="btn btn--primary" href="https://github.com/leekh4232/hossam-site-manager/releases/latest/download/hossam-site-manager-macos-arm64.zip">맥용 내려받기</a><a class="btn" href="#install">설치 방법</a></div>
+      <div class="actions"><a class="btn btn--primary" id="download" href="https://github.com/leekh4232/hossam-site-manager/releases/latest/download/hossam-site-manager-macos-arm64.zip">맥용 내려받기</a><a class="btn" href="#install">설치 방법</a></div>
     </div>
     <img class="shot" src="img/main-dark.webp" width="1840" height="1464" alt="다섯 사이트의 상태와 주소, 시작과 중지 버튼이 보이는 관리 창" fetchpriority=high>
   </div>
@@ -184,6 +184,8 @@ list.addEventListener('keydown', (e) => { const step = { ArrowRight: 1, ArrowLef
 const cmp = document.querySelector('[data-compare]');
 cmp.querySelector('input').addEventListener('input', (e) => cmp.style.setProperty('--cut', e.target.value + '%'));
 document.querySelectorAll('[data-copy]').forEach((el) => el.addEventListener('click', async (e) => { const b = e.currentTarget; try { await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent); b.textContent = '복사했습니다'; } catch { b.textContent = '직접 복사해 주세요'; } setTimeout(() => { b.textContent = '복사'; }, 2000); }));
+// 윈도우에서 보고 있으면 첫 버튼이 윈도우용 파일을 바로 받게 한다
+if (/Windows NT/.test(navigator.userAgent)) { const d = document.getElementById('download'); d.href = document.querySelector('a[href$="windows-x64.zip"]').href; d.textContent = '윈도우용 내려받기'; }
 </script>
 </body>
 </html>
