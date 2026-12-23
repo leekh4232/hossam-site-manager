@@ -192,3 +192,9 @@ cargo test --release --manifest-path rust/Cargo.toml
 GitHub Actions는 push한 커밋 메시지에 `build`가 있을 때만 맥·윈도우를 빌드합니다. 대소문자를 가리지 않는 부분 일치라 `build.yml`, `rebuild`처럼 `build`가 든 낱말도 빌드를 부릅니다. 그 커밋에 `v*` 태그도 붙여 push하면 시험을 돌리고 릴리스까지 하며, `build`가 없는 커밋은 태그가 있어도 빌드하지 않습니다. 릴리스 때는 브랜치와 태그를 `git push --atomic origin main v0.6.1`처럼 한 번에 push해야 빌드가 한 번만 돕니다. 자세한 규칙은 `CLAUDE.md`에 있습니다.
 
 태그 없이 빌드만 확인하려면 GitHub Actions 화면에서 build를 수동으로 실행해도 됩니다. 수동 실행은 커밋 메시지와 상관없이 빌드합니다. 「시험도 돌림」을 켜면 Python과 Rust 시험을 함께 돌리고, 「맥만 빌드함」을 켜면 윈도우 빌드를 뺍니다.
+
+## 라이선스
+
+무료로 배포하는 오픈소스 프로그램입니다. 소스 코드에는 [GNU AGPL-3.0](LICENSE) 라이선스를 적용합니다.
+
+앱에는 Qt(LGPL-3.0), QR Code generator(MIT)와 MIT·Apache-2.0·BSD·Zlib 계열의 Rust 라이브러리가 함께 들어 있으며 각각의 라이선스를 따릅니다.

@@ -1,11 +1,12 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "hossam-site-manager"
 description = "내 컴퓨터의 정적·Flask·Express 사이트를 띄우고 관리하는 프로그램 (PySide6)"
 requires-python = ">=3.11"
+license = "AGPL-3.0-only"
 dependencies = ["PySide6-Essentials>=6.6", "segno>=1.6", "truststore>=0.9"]
 dynamic = ["version"]
 
