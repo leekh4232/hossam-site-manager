@@ -375,7 +375,8 @@ fn patched(s: &Map<String, Value>, args: &Map<String, Value>) -> Result<Map<Stri
 
 fn op_list() -> Result<Value> {
     // autostart: 트레이에서 바꾼 자동 시작을 창의 체크 상자가 따라가게 함(창의 NEEDS.md)
-    Ok(json!({"version": crate::VERSION, "sites": sites().iter().map(view).collect::<Vec<_>>(), "apache": apache::listing(), "autostart": crate::autostart::enabled()}))
+    // apps: 설치되어 있지 않은 앱의 「…로 열기」 단추를 창이 막게 함
+    Ok(json!({"version": crate::VERSION, "sites": sites().iter().map(view).collect::<Vec<_>>(), "apache": apache::listing(), "autostart": crate::autostart::enabled(), "apps": crate::editor::apps_view()}))
 }
 
 /// 편집 화면용. 환경 변수 값까지 돌려줌

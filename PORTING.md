@@ -139,8 +139,9 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 | `rsa`(`pkcs1v15` 만), `p256`·`p384`(`ecdsa` 만), `ed25519-dalek`, `sha1`(기본 기능 모두 끔) | 인증서 서명 확인(RSA PKCS#1 v1.5 SHA-1·256·384·512, ECDSA P-256·P-384, Ed25519), Ed25519 개인 키에서 공개 키 계산(키 짝 확인) | 순수 Rust 라 C 빌드가 없어 맥에서 Windows 용 `cargo check` 가 됨. 처음 고른 `ring` 은 C 코드를 빌드해 맥에서 Windows 용 확인이 `assert.h` 없음으로 멈췄음. 바꾼 뒤 실행 파일이 약 99KB 작아졌고 상주 메모리는 같음(쉴 때 돌지 않음). X.509·PEM 해석은 `tls.rs` 가 직접 함 |
 | `regex-lite` | 묶음 C: httpd.conf·php.ini 를 Python 과 같은 정규식으로 고침 | 유니코드 표 없는 작은 판. `\w`·`\s`·`\d` 가 ASCII 만 봄 |
 | `libc`(유닉스) | 프로세스 묶음 끝내기(`killpg`), 살아 있는지(`kill 0`), 신호 처리(`signal`, `pipe`) | 함수 선언만 있음 |
-| `objc2`, `objc2-foundation`, `objc2-app-kit`(맥) | 트레이 | 필요한 클래스만 기능으로 켬. 기본 기능은 꺼서 다른 프레임워크를 끌어오지 않음 |
+| `objc2`, `objc2-foundation`, `objc2-app-kit`(맥) | 트레이, 데스크톱 앱 설치 확인(`NSWorkspace`) | 필요한 클래스만 기능으로 켬. 기본 기능은 꺼서 다른 프레임워크를 끌어오지 않음 |
 | `windows-sys`(Windows) | 트레이, 이후 Windows API | 함수 선언만 있는 얇은 바인딩 |
+| `windows`(Windows, 기본 기능 끔, `System` 만) | 데스크톱 앱 설치 확인(`Launcher.QueryUriSupportAsync`) | 일반 앱과 스토어(MSIX) 앱을 함께 살피는 WinRT API. `windows-sys` 에는 WinRT 가 없음 |
 
 ### 쓰지 않는 것
 
@@ -260,8 +261,8 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 | 툴팁 | `Hossam Site Manager`, 문제 있으면 줄을 바꿔 「문제 있음: a, b」 | `menu.rs` `badge()` | 됨 |
 | 상태 갱신 | 창이 보이면 2초, 아니면 5초마다 `list` | 2초마다 같은 프로세스의 `manager::call("list")` | 됨 |
 | 메뉴 맨 위 | 「관리 창 열기」, 구분선 | `menu.rs` | 됨(창 실행 파일을 띄움) |
-| 사이트 하위 메뉴 | 「이름 · 상태」. 중지됨: 시작 / 그 밖: 브라우저로 열기(실행 중일 때만), 재시작, 중지 / 구분선 / VS Code로 열기, Claude Code로 열기 / 문제 있음: Claude에게 맡기기 | `menu.rs` | 됨 |
-| 가상 호스트 하위 메뉴 | 「이름(없으면 (이름 없음)) · 실행 중\|중지됨」. 브라우저로 열기 또는 Apache 시작, 문서 폴더가 있으면 편집기 둘 | `menu.rs` | 메뉴 됨 |
+| 사이트 하위 메뉴 | 「이름 · 상태」. 중지됨: 시작 / 그 밖: 브라우저로 열기(실행 중일 때만), 재시작, 중지 / 구분선 / VS Code로 열기, Claude Desktop으로 열기, ChatGPT로 열기(두 앱은 없으면 흐리게, 「(설치되어 있지 않음)」을 붙임. Python 판은 Claude Code로 열기) / 문제 있음: Claude에게 맡기기 | `menu.rs` | 됨 |
+| 가상 호스트 하위 메뉴 | 「이름(없으면 (이름 없음)) · 실행 중\|중지됨」. 브라우저로 열기 또는 Apache 시작, 문서 폴더가 있으면 위와 같은 「…로 열기」 셋 | `menu.rs` | 메뉴 됨 |
 | 빈 목록 | 「등록한 사이트 없음」 또는 「관리자를 켜는 중」(누를 수 없음) | `menu.rs` | 됨 |
 | 아래쪽 | 로그인할 때 자동 시작(체크), 업데이트 확인, 구분선, 앱 종료 (사이트는 계속 열림), 모두 끄고 종료 | `menu.rs` | 됨. 자동 시작 체크는 `autostart::enabled()`, 누르면 떨어진 프로세스(`hsm autostart on\|off`)에 맡김. 업데이트 확인은 창을 `--check-update` 로 띄움 |
 | 모두 끄고 종료 | 「관리자와 모든 사이트를 끌까요?」 물은 뒤 `shut_down` | `menu.rs` + `tray::confirm`(맥 NSAlert, Windows MessageBoxW) | 됨. 떠 있는 관리 창에도 `quit` 을 보냄 |
@@ -342,8 +343,8 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 | 창이 뜰 때 | **`tray_show`**(`autostart::call`) | `{}` | `{tray: bool}`. 「앱 종료」로 내린 트레이 아이콘을 다시 올림. 트레이가 없는 관리자(화면 세션 밖, `HSM_NO_TRAY`)면 `false` |
 | `autostart.set_enabled(on)` | `hsm autostart on\|off` 실행 | - | 종료 코드, 표준 출력의 안내 글. 관리자가 다시 뜨므로 그동안 HTTP 가 몇 초 끊김 |
 | `editor.open_vscode(dir)` | **`open_vscode`** | `{dir}` | `{}` 또는 400 |
-| `editor.open_claude(dir, id)` | **`open_claude`** | `{dir, id}` | `{}` 또는 400 |
-| `editor.open_claude(dir, id, fix_args(s))` | **`open_claude`** | `{dir, id, fix: true}` | `{}`. 고쳐 달라는 글(`fix_args`)은 hsm 이 사이트의 `message` 와 로그 위치로 만듦 |
+| 없음(Python 판은 터미널의 `claude` 를 엶) | **`open_app`** | `{app: "claude"\|"chatgpt", dir}` | `{}` 또는 400. 데스크톱 앱의 링크(`claude://code/new?folder=`, `codex://new?path=`)로 폴더를 넘김. 설치 여부는 `list` 답의 `apps: {claude, chatgpt}` |
+| `editor.open_claude(dir, id, fix_args(s))` | **`open_claude`** | `{dir, id}` | `{}`. 고쳐 달라는 글(`fix_args`)은 hsm 이 사이트의 `message` 와 로그 위치로 만듦 |
 | `detect.guess(path, taken)` | **`detect`** | `{path}` | 사이트 추가 화면에 채울 값 `{id, dir, kind, entry?, root?}`. 이미 쓰는 이름은 hsm 이 앎 |
 | `mcp_setup.server_command()`, `detect()` | **`mcp_targets`** | `{}` | `{command: [..] 또는 null, targets: [{key, label, exe, current, error}]}`. 로그인 셸을 읽느라 몇 초 걸림 |
 | `mcp_setup.register(t, command, path)` | **`mcp_register`** | `{keys: ["claude", "codex"]}` | `{errors: ["Claude Code: 오류 한 줄", …]}`(성공하면 빈 목록) |
@@ -384,7 +385,7 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 
 - 파일: `cli.rs`, `client.rs`, `tools.rs`, `mcp.rs`, `mcp_setup.rs`, `autostart.rs`, `single.rs`, `update.rs`, `editor.rs`, `tray/*`
 - 분량: 약 1,260줄(update 223, gui 트레이 부분 약 200, mcp_setup 140, autostart 142, cli 125, single 120, client 109, tools 74, editor 71, mcp 55)
-- 핵심: 명령·도움말·MCP 출력을 글자까지 같게, 자동 시작(트레이 등록 정리 포함), 업데이트의 HTTP 경로, 창용 새 경로(`autostart_state`, `open_vscode`, `open_claude`, `mcp_targets`, `mcp_register`, `update_*`), 트레이 알림과 Windows 빨간 점
+- 핵심: 명령·도움말·MCP 출력을 글자까지 같게, 자동 시작(트레이 등록 정리 포함), 업데이트의 HTTP 경로, 창용 새 경로(`autostart_state`, `open_vscode`, `open_app`, `open_claude`, `mcp_targets`, `mcp_register`, `update_*`), 트레이 알림과 Windows 빨간 점
 - 상태: 끝남(2026-12-16, 가지 `leekh/hsm-rust-b` `da6155e`)
 
 ### 묶음 C. Apache·PHP·폴더 짐작
@@ -504,7 +505,7 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 ### 창·업데이트·MCP
 
 - MCP 등록: 창의 「MCP 등록」 → `claude mcp get hsm`, `codex mcp get hsm` 에 `hsm.exe mcp` 가 보임
-- 편집기: 사이트 메뉴의 VS Code로 열기, Claude Code로 열기(새 콘솔 창)
+- 편집기: 사이트 메뉴의 VS Code로 열기, Claude Desktop으로 열기, ChatGPT로 열기(설치하지 않은 앱은 흐리게), 문제 있는 사이트의 Claude에게 맡기기(새 콘솔 창)
 - 업데이트: `update_check` → `target` 이 묶음 폴더, `update_install` → PowerShell 보조 스크립트가 바꾸고 앱을 다시 엶. 실패하면 `update-error.txt`
 
 ### 배포 전 확인(맥에서 2026-12-16 에 한 방법)

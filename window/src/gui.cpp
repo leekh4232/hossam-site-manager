@@ -587,10 +587,7 @@ SiteCard::SiteCard(Window *window, const QJsonObject &s) {
     lay->addLayout(row({name, state, label()}, 2), 0, 0);
     lay->addLayout(row(buttons), 0, 1);
     lay->addWidget(info, 1, 0);
-    QList<QWidget *> editorButtons;
-    for (const Editor &e : window->editors(s))
-        editorButtons << button(e.first, e.second);
-    lay->addLayout(row(editorButtons, 0), 1, 1);
+    lay->addLayout(row(window->editors(s["dir"].toString()), 0), 1, 1);
     QList<QPair<QString, QString>> notes;
     if (truthy(s["message"]))
         notes << qMakePair(s["message"].toString(), color);
@@ -600,7 +597,7 @@ SiteCard::SiteCard(Window *window, const QJsonObject &s) {
         lay->addWidget(colored(notes[i].first, notes[i].second), 2 + i, 0, 1, 2);
     if (st == "error") {
         QString dir = s["dir"].toString(), id = s["id"].toString();
-        lay->addLayout(row({button("Claude에게 맡기기", window->opener([dir, id] { Backend::openClaude(dir, id, true); }), "primary")}, 0),
+        lay->addLayout(row({button("Claude에게 맡기기", window->opener([dir, id] { Backend::fixWithClaude(dir, id); }), "primary")}, 0),
                        2 + int(notes.size()), 0, 1, 2);
     }
 }
@@ -634,10 +631,8 @@ VhostCard::VhostCard(Window *window, const QJsonObject &v, bool on) {
     top << button("설정", [window, v] { window->vhost(v); });
     lay->addLayout(row(top, 0), 0, 1);
     lay->addWidget(info, 1, 0);
-    QList<QWidget *> editorButtons;
-    for (const Editor &e : window->vhostEditors(v))
-        editorButtons << button(e.first, e.second);
-    lay->addLayout(row(editorButtons, 0), 1, 1);
+    if (truthy(v["root"]))
+        lay->addLayout(row(window->editors(v["root"].toString()), 0), 1, 1);
 }
 
 Window::Window() {
@@ -770,6 +765,11 @@ void Window::refresh() {
                      // 트레이에서 자동 시작을 바꾸면 따라감(hsm 이 list 답에 autostart 를 넣을 때. NEEDS.md)
                      if (d["autostart"].isBool() && autoStart->isEnabled())
                          autoStart->setChecked(d["autostart"].toBool());
+                     // 앱을 설치하거나 지우면 단추를 새로 그림
+                     if (d["apps"].toObject() != apps) {
+                         apps = d["apps"].toObject();
+                         shown.reset();
+                     }
                      showSites(d["sites"].toArray(), d["apache"]);
                  }, [this](const QString &m) { lost(m); });
 }
@@ -820,19 +820,21 @@ std::function<void()> Window::opener(std::function<void()> work) {
     return [this, work] { inBackground(this, work, [this] { say(); }, [this](const QString &m) { say(m); }); };
 }
 
-QList<Editor> Window::editors(const QJsonObject &s) {
-    QString dir = s["dir"].toString(), id = s["id"].toString();
-    return {{"VS Code로 열기", opener([dir] { Backend::openVscode(dir); })},
-            {"Claude Code로 열기", opener([dir, id] { Backend::openClaude(dir, id); })}};
+QList<QWidget *> Window::editors(const QString &dir) {
+    auto app = [this, dir](const QString &text, const QString &key, const QString &name) {
+        QPushButton *b = button(text, opener([key, dir] { Backend::openApp(key, dir); }));
+        // 아직 모르면(목록을 받기 전) 누를 수 있게 둠
+        if (!apps.value(key).toBool(true)) {
+            b->setEnabled(false);
+            b->setToolTip(QStringLiteral("이 컴퓨터에 %1 앱이 설치되어 있지 않습니다.").arg(name));
+        }
+        return b;
+    };
+    return {button("VS Code로 열기", opener([dir] { Backend::openVscode(dir); })),
+            app("Claude Desktop으로 열기", "claude", "Claude Desktop"), app("ChatGPT로 열기", "chatgpt", "ChatGPT")};
 }
 
 // ---- Apache 의 가상 호스트
-
-QList<Editor> Window::vhostEditors(const QJsonObject &v) {
-    if (!truthy(v["root"]))
-        return {};
-    return editors({{"id", v["id"]}, {"dir", v["root"]}});
-}
 
 void Window::vhost(const std::optional<QJsonObject> &v) {
     say();

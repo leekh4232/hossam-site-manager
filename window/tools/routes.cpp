@@ -1,6 +1,6 @@
 // 묶은 앱의 hsm 에 창의 Backend 로 새 HTTP 경로를 하나씩 불러 보고 「통과·실패」를 찍음
 // 쓰는 법: HSM_EXE=<묶음>/Contents/MacOS/hsm HSM_DATA_DIR=<격리 데이터> hsm-window-routes <사이트 폴더>
-// 컴퓨터를 바꾸는 경로(autostart 켜기, open_vscode·open_claude, host_add, mcp_register, update_download·install)는 부르지 않음
+// 컴퓨터를 바꾸는 경로(autostart 켜기, open_vscode·open_app·open_claude, host_add, mcp_register, update_download·install)는 부르지 않음
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonObject>

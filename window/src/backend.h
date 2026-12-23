@@ -74,8 +74,9 @@ public:
     // ---- 예전 창이 Python 모듈을 직접 부르던 일(PORTING.md 「직접 부르던 함수」)
     static bool autostartEnabled();     // autostart_state
     static void setAutostart(bool on);  // hsm autostart on|off
-    static void openVscode(const QString &dir);                                       // open_vscode
-    static void openClaude(const QString &dir, const QString &id, bool fix = false);  // open_claude
+    static void openVscode(const QString &dir);                          // open_vscode
+    static void openApp(const QString &app, const QString &dir);         // open_app. app: claude | chatgpt
+    static void fixWithClaude(const QString &dir, const QString &id);    // open_claude. 터미널의 claude 에 고쳐 달라고 함
     static QJsonObject detect(const QString &path);  // detect. 이미 쓰는 이름은 hsm 이 앎
     static bool hostCheck(const QString &name);       // host_check
     static void hostAdd(const QString &name);         // host_add. 관리자 비밀번호를 묻는 동안 기다림

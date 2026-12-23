@@ -253,11 +253,12 @@ void Backend::openVscode(const QString &dir) {
     post("open_vscode", {{"dir", dir}});
 }
 
-void Backend::openClaude(const QString &dir, const QString &id, bool fix) {
-    QJsonObject args{{"dir", dir}, {"id", id}};
-    if (fix)
-        args["fix"] = true;
-    post("open_claude", args);
+void Backend::openApp(const QString &app, const QString &dir) {
+    post("open_app", {{"app", app}, {"dir", dir}});
+}
+
+void Backend::fixWithClaude(const QString &dir, const QString &id) {
+    post("open_claude", {{"dir", dir}, {"id", id}});
 }
 
 QJsonObject Backend::detect(const QString &path) {

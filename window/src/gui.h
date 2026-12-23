@@ -127,8 +127,6 @@ public:
     QList<QPushButton *> actions;
 };
 
-using Editor = QPair<QString, std::function<void()>>;  // (단추 이름, 누르면 할 일)
-
 class Window : public QMainWindow {
     Q_OBJECT
 public:
@@ -138,8 +136,7 @@ public:
     void refresh();
     void showSites(const QJsonArray &sites, const QJsonValue &hosts = QJsonValue());
     std::function<void()> opener(std::function<void()> work);
-    QList<Editor> editors(const QJsonObject &s);
-    QList<Editor> vhostEditors(const QJsonObject &v);
+    QList<QWidget *> editors(const QString &dir);  // 폴더를 다른 프로그램으로 여는 단추들
     void vhost(const std::optional<QJsonObject> &v);
     void startApache();
     void act(const QString &name, const QJsonObject &s);
@@ -177,6 +174,7 @@ private:
     QString version = VERSION;
     std::optional<QJsonArray> shown;
     QJsonValue hosts;  // Apache 의 상태와 가상 호스트. Apache 가 없으면 null
+    QJsonObject apps;  // 데스크톱 앱이 설치되어 있는지. 열쇠는 open_app 의 app
     bool loading = false, ready = false, starting = false;
     bool isLost = false;  // 바로 앞 조회가 실패함
 };

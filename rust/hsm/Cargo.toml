@@ -39,11 +39,13 @@ regex-lite = "0.1.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSData", "NSGeometry", "NSThread", "NSObject", "NSTimer", "NSDate"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSMenu", "NSMenuItem", "NSImage", "NSGraphics", "NSBezierPath", "NSColor", "NSAlert", "NSCell", "NSWindow", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSData", "NSGeometry", "NSThread", "NSObject", "NSTimer", "NSDate", "NSURL"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSMenu", "NSMenuItem", "NSImage", "NSGraphics", "NSBezierPath", "NSColor", "NSAlert", "NSCell", "NSWindow", "NSWorkspace", "objc2-core-foundation"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_Com", "Win32_System_Registry", "Win32_Graphics_Gdi"] }
+# 주소 체계를 처리하는 앱이 있는지 묻는 WinRT API(Launcher). windows-sys 에는 WinRT 가 없음
+windows = { version = "0.101.0", default-features = false, features = ["std", "System"] }
 
 # ---- 묶음 A 의 맥 기능: 자식 프로세스 그룹 끄기(killpg), 신호 처리
 [target.'cfg(unix)'.dependencies]

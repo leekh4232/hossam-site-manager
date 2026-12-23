@@ -10,7 +10,7 @@ C++ 창(`window/`)이 `hsm`(Rust)과 맞물리려면 필요한 것을 적는다.
 |---|---|---|
 | `autostartEnabled` | `autostart_state` | `{enabled}` |
 | `setAutostart` | `hsm autostart on\|off` 실행 | 종료 코드 0, 실패하면 표준 오류의 글을 보임 |
-| `openVscode`, `openClaude` | `open_vscode {dir}`, `open_claude {dir, id}`, 고쳐 달라고 할 때만 `fix: true` | `{}` 또는 400 |
+| `openVscode`, `openApp`, `fixWithClaude` | `open_vscode {dir}`, `open_app {app, dir}`(`app` 은 `claude`, `chatgpt`), `open_claude {dir, id}` | `{}` 또는 400. `list` 답의 `apps: {claude, chatgpt}` 가 거짓이면 그 단추를 막음 |
 | `detect` | `detect {path}` | 사이트 추가 창에 채울 값 `{id, dir, kind, entry?, root?}` |
 | `hostCheck`, `hostAdd` | `host_check {name}`, `host_add {name}` | `{opens}`, `{}`. `host_add` 는 190초까지 기다림 |
 | `phpSchema` | `php_schema` | `{settings: [{name, label, default, pattern}], flag}`. 실패하면 창에 든 예전 표(`hsm/php.py` 의 `SETTINGS`)를 씀 |

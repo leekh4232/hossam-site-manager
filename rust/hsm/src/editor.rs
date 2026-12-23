@@ -1,9 +1,12 @@
-//! 사이트 폴더를 VS Code 나 터미널의 Claude Code 로 엶. hsm/editor.py 대응.
+//! 사이트 폴더를 VS Code, Claude Desktop, ChatGPT 나 터미널의 Claude Code 로 엶. hsm/editor.py 대응.
 //!
-//! 창은 open_vscode·open_claude 경로로, 트레이는 같은 프로세스에서 바로 부름.
+//! 창은 open_vscode·open_app·open_claude 경로로, 트레이는 같은 프로세스에서 바로 부름.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
@@ -79,6 +82,143 @@ pub fn open_vscode(folder: &str) -> Result<()> {
     util::child_env(&mut c, &[]);
     c.spawn()?;
     Ok(())
+}
+
+/// 링크(앱이 등록한 주소 체계)로 폴더를 넘겨받는 데스크톱 앱
+#[derive(Clone, Copy)]
+pub enum DesktopApp {
+    Claude,
+    ChatGpt,
+}
+
+/// 앱마다 설치되어 있는지(DesktopApp 의 차례). 처음 확인이 끝나기 전에는 있다고 봄
+static INSTALLED: [AtomicBool; 2] = [AtomicBool::new(true), AtomicBool::new(true)];
+
+impl DesktopApp {
+    fn from_key(key: &str) -> Result<DesktopApp> {
+        match key {
+            "claude" => Ok(DesktopApp::Claude),
+            "chatgpt" => Ok(DesktopApp::ChatGpt),
+            _ => crate::bail!("모르는 앱: {key}"),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            DesktopApp::Claude => "Claude Desktop",
+            DesktopApp::ChatGpt => "ChatGPT",
+        }
+    }
+
+    /// 그 폴더에서 새 작업을 여는 주소
+    /// - Claude: https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link
+    /// - ChatGPT(Codex): https://learn.chatgpt.com/docs/reference/commands
+    fn link(self, folder: &str) -> String {
+        let base = match self {
+            DesktopApp::Claude => "claude://code/new?folder=",
+            DesktopApp::ChatGpt => "codex://new?path=",
+        };
+        base.to_string() + &url_encode(folder)
+    }
+
+    /// 마지막으로 확인한 설치 여부. 창의 목록 갱신과 트레이 메뉴가 부르므로 운영체제의 답을 기다리지 않음
+    pub fn installed(self) -> bool {
+        static WATCH: Once = Once::new();
+        WATCH.call_once(|| {
+            std::thread::spawn(|| {
+                loop {
+                    for app in [DesktopApp::Claude, DesktopApp::ChatGpt] {
+                        INSTALLED[app as usize].store(has_handler(&app.link("")), Ordering::Relaxed);
+                    }
+                    std::thread::sleep(Duration::from_secs(3));
+                }
+            });
+        });
+        INSTALLED[self as usize].load(Ordering::Relaxed)
+    }
+}
+
+/// 창이 단추를 막을 때 보는 값(list 의 apps). 열쇠는 open_app 의 app 과 같음
+pub fn apps_view() -> Value {
+    json!({"claude": DesktopApp::Claude.installed(), "chatgpt": DesktopApp::ChatGpt.installed()})
+}
+
+/// JavaScript 의 encodeURIComponent 처럼 주소의 값 하나로 넣을 수 있게 바꿈
+fn url_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out += &format!("%{b:02X}");
+        }
+    }
+    out
+}
+
+/// 이 주소를 열 앱이 있는지. 앱 이름이나 위치가 아니라 주소 체계를 처리하는 앱을 운영체제에 물음
+#[cfg(target_os = "macos")]
+fn has_handler(url: &str) -> bool {
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSString, NSURL};
+    // 끝나지 않는 스레드에서 부르므로 임시 객체를 그때그때 놓아줌
+    objc2::rc::autoreleasepool(|_| {
+        NSURL::URLWithString(&NSString::from_str(url)).is_some_and(|u| NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&u).is_some())
+    })
+}
+
+/// 레지스트리의 주소 체계 키는 앱을 지운 뒤에도 남을 수 있고 스토어(MSIX) 앱은 다르게 등록하므로, 둘 다 살피는 이 API 에 물음.
+/// 알아내지 못하면 있다고 봄(없으면 열 때 실패를 알림)
+#[cfg(windows)]
+fn has_handler(url: &str) -> bool {
+    use windows::Foundation::Uri;
+    use windows::System::{LaunchQuerySupportStatus as Status, LaunchQuerySupportType, Launcher};
+    let status = Uri::CreateUri(&url.into()).and_then(|uri| Launcher::QueryUriSupportAsync(&uri, LaunchQuerySupportType::Uri)?.join());
+    !matches!(status, Ok(Status::AppNotInstalled | Status::NotSupported))
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn has_handler(_url: &str) -> bool {
+    false
+}
+
+/// 셸(cmd)을 거치지 않고 주소를 엶
+#[cfg(not(windows))]
+fn open_link(url: &str) -> std::result::Result<(), String> {
+    let (code, out) = util::run(&["open", url], None, &[], 30.0, None);
+    if code == 0 { Ok(()) } else { Err(out.trim().into()) }
+}
+
+#[cfg(windows)]
+fn open_link(url: &str) -> std::result::Result<(), String> {
+    use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
+    use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let file: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        // 메시지 루프가 없고 곧 끝나는 스레드에서 부르므로 NOASYNC. 실패는 창과 트레이가 알리므로 NO_UI
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpFile: file.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
+    };
+    unsafe {
+        // 셸이 COM 으로 여는 앱이 있어 먼저 준비함(ShellExecuteExW 문서의 권고)
+        let com = CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
+        let opened = if ShellExecuteExW(&mut info) != 0 { Ok(()) } else { Err(std::io::Error::last_os_error().to_string()) };
+        if com >= 0 {
+            CoUninitialize();
+        }
+        opened
+    }
+}
+
+pub fn open_app(app: DesktopApp, folder: &str) -> Result<()> {
+    need_folder(folder)?;
+    // Apache 설정에서 읽은 문서 폴더는 Windows 에서도 / 로 적혀 있음
+    let folder = if WIN { folder.replace('/', "\\") } else { folder.into() };
+    open_link(&app.link(&folder)).map_err(|e| HsmError(format!("{} 를 열지 못함. 설치했는지 확인: {e}", app.name())))
 }
 
 /// 문제 있는 사이트를 고쳐 달라고 할 때 claude 에 넘길 인자. site 는 목록의 사이트 보기(id, message)
@@ -175,21 +315,20 @@ fn text<'a>(args: &'a Map<String, Value>, key: &str) -> Result<&'a str> {
     args.get(key).and_then(Value::as_str).ok_or_else(|| HsmError(format!("필요한 항목: {key}")))
 }
 
-/// 관리자 HTTP 의 명령 중 이 모듈이 맡는 것: open_vscode {dir}, open_claude {dir, id, fix}
+/// 관리자 HTTP 의 명령 중 이 모듈이 맡는 것: open_vscode {dir}, open_app {app, dir}, open_claude {dir, id}
 pub fn call(name: &str, args: &Map<String, Value>) -> Option<Result<Value>> {
     let run = || -> Result<Value> {
         match name {
             "open_vscode" => open_vscode(text(args, "dir")?)?,
+            "open_app" => open_app(DesktopApp::from_key(text(args, "app")?)?, text(args, "dir")?)?,
             _ => {
                 let (dir, id) = (text(args, "dir")?, text(args, "id")?);
-                let fix = args.get("fix").and_then(Value::as_bool).unwrap_or(false);
-                let extra = if fix { fix_args(&site_view(id)) } else { Vec::new() };
-                open_claude(dir, id, &extra)?;
+                open_claude(dir, id, &fix_args(&site_view(id)))?;
             }
         }
         Ok(json!({}))
     };
-    matches!(name, "open_vscode" | "open_claude").then(run)
+    matches!(name, "open_vscode" | "open_app" | "open_claude").then(run)
 }
 
 #[cfg(test)]
@@ -203,6 +342,12 @@ mod tests {
         assert_eq!(sh_quote("a b"), "'a b'");
         assert_eq!(sh_quote("it's"), "'it'\"'\"'s'");
         assert_eq!(sh_quote("한글"), "'한글'");
+    }
+
+    #[test]
+    fn links_keep_odd_folders() {
+        assert_eq!(DesktopApp::Claude.link("/a b/[01] 한글&#%+"), "claude://code/new?folder=%2Fa%20b%2F%5B01%5D%20%ED%95%9C%EA%B8%80%26%23%25%2B");
+        assert_eq!(DesktopApp::ChatGpt.link("C:\\sites\\web"), "codex://new?path=C%3A%5Csites%5Cweb");
     }
 
     #[test]

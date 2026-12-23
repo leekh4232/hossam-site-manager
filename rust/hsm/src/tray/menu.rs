@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use serde_json::{Map, Value, json};
 
 use super::{After, Badge, Item, TITLE};
+use crate::editor::{self, DesktopApp};
 use crate::{autostart, client, manager, server, single};
 
 const OPEN: u32 = 1;
@@ -23,7 +24,8 @@ enum Act {
     Browse(String),
     StartApache,
     VsCode(String),
-    Claude { dir: String, id: String, fix: bool },
+    OpenApp(DesktopApp, String),
+    FixWithClaude { dir: String, id: String },
 }
 
 #[derive(Default)]
@@ -71,9 +73,13 @@ impl Menu {
         Item::Action { id: FIRST_DYNAMIC + actions.len() as u32 - 1, title: title.into(), enabled, checked: None }
     }
 
-    fn editors(&self, actions: &mut Vec<Act>, items: &mut Vec<Item>, dir: &str, id: &str) {
+    fn editors(&self, actions: &mut Vec<Act>, items: &mut Vec<Item>, dir: &str) {
         items.push(self.push(actions, "VS Code로 열기", Act::VsCode(dir.into()), true));
-        items.push(self.push(actions, "Claude Code로 열기", Act::Claude { dir: dir.into(), id: id.into(), fix: false }, true));
+        for (app, title) in [(DesktopApp::Claude, "Claude Desktop으로 열기"), (DesktopApp::ChatGpt, "ChatGPT로 열기")] {
+            let installed = app.installed();
+            let title = if installed { title.to_string() } else { format!("{title} (설치되어 있지 않음)") };
+            items.push(self.push(actions, &title, Act::OpenApp(app, dir.into()), installed));
+        }
     }
 
     /// 문제가 새로 생긴 사이트를 한 번만 알림. 관리 창을 보고 있으면 거기에 나오므로 아이콘만 바꿈
@@ -110,9 +116,9 @@ impl super::Host for Menu {
                 sub.push(self.push(&mut actions, "중지", Act::Site("stop", id.into()), true));
             }
             sub.push(Item::Separator);
-            self.editors(&mut actions, &mut sub, dir, id);
+            self.editors(&mut actions, &mut sub, dir);
             if state == "error" {
-                sub.push(self.push(&mut actions, "Claude에게 맡기기", Act::Claude { dir: dir.into(), id: id.into(), fix: true }, true));
+                sub.push(self.push(&mut actions, "Claude에게 맡기기", Act::FixWithClaude { dir: dir.into(), id: id.into() }, true));
             }
             m.push(Item::Submenu { title: format!("{id} · {}", state_label(state)), items: sub });
         }
@@ -128,7 +134,7 @@ impl super::Host for Menu {
                 sub.push(self.push(&mut actions, "Apache 시작", Act::StartApache, true));
             }
             if !text(v, "root").is_empty() {
-                self.editors(&mut actions, &mut sub, text(v, "root"), text(v, "id"));
+                self.editors(&mut actions, &mut sub, text(v, "root"));
             }
             m.push(Item::Submenu { title: format!("{name} · {}", if running { "실행 중" } else { "중지됨" }), items: sub });
         }
@@ -178,11 +184,15 @@ impl super::Host for Menu {
                     Act::StartApache => in_background(|| manager_call("apache_control", json!({"action": "start"}))),
                     Act::VsCode(dir) => {
                         let dir = dir.clone();
-                        in_background(move || crate::editor::open_vscode(&dir));
+                        in_background(move || editor::open_vscode(&dir));
                     }
-                    Act::Claude { dir, id, fix } => {
-                        let args = json!({"dir": dir, "id": id, "fix": fix});
-                        in_background(move || crate::editor::call("open_claude", args.as_object().unwrap()).expect("editor 가 맡는 이름").map(|_| ()));
+                    Act::OpenApp(app, dir) => {
+                        let (app, dir) = (*app, dir.clone());
+                        in_background(move || editor::open_app(app, &dir));
+                    }
+                    Act::FixWithClaude { dir, id } => {
+                        let args = json!({"dir": dir, "id": id});
+                        in_background(move || editor::call("open_claude", args.as_object().unwrap()).expect("editor 가 맡는 이름").map(|_| ()));
                     }
                 }
             }
