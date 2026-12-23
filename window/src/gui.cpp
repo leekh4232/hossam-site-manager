@@ -1,6 +1,7 @@
 #include "gui.h"
 
 #include "gui_apache.h"
+#include "gui_feedback.h"
 #include "gui_mcp.h"
 #include "qr.h"
 
@@ -682,7 +683,8 @@ Window::Window() {
     notice->addWidget(wake);
     lay->addLayout(notice);
     lay->addWidget(scroll, 1);
-    lay->addLayout(row({autoStart, button("모두 끄고 닫기", [this] { shutDown(); }), button("MCP 등록", [this] { openMcp(); }), check}, 1));
+    lay->addLayout(row({autoStart, button("모두 끄고 닫기", [this] { shutDown(); }), button("MCP 등록", [this] { openMcp(); }),
+                        button("불편한 점 보내기", [this] { FeedbackDialog(this).exec(); }), check}, 1));
     setCentralWidget(body);
 
     timer = new QTimer(this);

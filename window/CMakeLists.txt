@@ -18,6 +18,7 @@ endif()
 find_package(Qt6 6.12 REQUIRED COMPONENTS Widgets Network)
 
 option(HSM_GRAB "화면 대조용 그림을 뜨는 도구(hsm-window-grab)도 만듦" OFF)
+option(HSM_TESTS "자동 시험(hsm-window-tests)도 만듦" OFF)
 
 set(ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/../hsm/assets")
 # 확인 창의 예·아니요를 한글로 보이는 번역. 설치 폴더를 찾지 않게 실행 파일 안에 넣음
@@ -36,11 +37,20 @@ add_library(hsm_window_core STATIC
     src/gui.cpp src/gui.h
     src/gui_apache.cpp src/gui_apache.h
     src/gui_mcp.cpp src/gui_mcp.h
+    src/credential.cpp src/credential.h
+    src/feedback.cpp src/feedback.h
+    src/gui_feedback.cpp src/gui_feedback.h
     src/qr.cpp src/qr.h
     third_party/qrcodegen/qrcodegen.cpp)
 target_include_directories(hsm_window_core PUBLIC src third_party/qrcodegen)
 target_compile_definitions(hsm_window_core PUBLIC HSM_VERSION="${HSM_VERSION}" QT_NO_KEYWORDS)
 target_link_libraries(hsm_window_core PUBLIC Qt6::Widgets Qt6::Network)
+# 운영체제의 자격 증명 저장소(credential.cpp)
+if(APPLE)
+    target_link_libraries(hsm_window_core PRIVATE "-framework CoreFoundation" "-framework Security")
+elseif(WIN32)
+    target_link_libraries(hsm_window_core PRIVATE advapi32)
+endif()
 
 set(NAME "Hossam Site Manager")
 qt_add_executable(hsm_window WIN32 MACOSX_BUNDLE src/main.cpp "${CMAKE_CURRENT_BINARY_DIR}/window.qrc")
@@ -79,4 +89,14 @@ if(HSM_GRAB)
     qt_add_executable(hsm_window_closecheck tools/closecheck.cpp "${CMAKE_CURRENT_BINARY_DIR}/window.qrc")
     set_target_properties(hsm_window_closecheck PROPERTIES OUTPUT_NAME hsm-window-closecheck MACOSX_BUNDLE OFF)
     target_link_libraries(hsm_window_closecheck PRIVATE hsm_window_core)
+endif()
+
+if(HSM_TESTS)
+    find_package(Qt6 6.12 REQUIRED COMPONENTS Test)
+    enable_testing()
+    qt_add_executable(hsm_window_tests tests/test_feedback.cpp)
+    set_target_properties(hsm_window_tests PROPERTIES OUTPUT_NAME hsm-window-tests MACOSX_BUNDLE OFF)
+    target_link_libraries(hsm_window_tests PRIVATE hsm_window_core Qt6::Test)
+    add_test(NAME feedback COMMAND hsm_window_tests)
+    set_tests_properties(feedback PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 endif()

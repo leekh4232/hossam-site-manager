@@ -5,6 +5,7 @@
 - 화면은 `hsm/gui.py`, `gui_apache.py`, `gui_mcp.py`, `theme.py` 를 1:1 로 옮겼다. 스타일시트는 `theme.py` 의 글자 그대로다(`src/qss.inc`)
 - `hsm` 과 주고받는 일은 모두 `src/backend.cpp` 의 `Backend` 에 있다. 규격은 `PORTING.md` 「창이 hsm 에 요구할 규격」, 창이 더 정한 것은 `NEEDS.md`
 - Python 코드(`hsm/`)는 기준 구현으로 그대로 둔다
+- 「불편한 점 보내기」는 Python 판에 없는 기능이며 `src/feedback.cpp`(로그인과 등록), `src/credential.cpp`(보관), `src/gui_feedback.cpp`(화면)에 있다. `hsm` 을 거치지 않고 창이 GitHub 에 직접 연결한다. 동작 규격은 hossam-repo-sync 저장소의 `docs/feedback-spec.md` 다
 
 ## Qt 설치
 
@@ -34,7 +35,7 @@ Visual Studio 2022 의 C++ 빌드 도구가 필요하다. Windows 빌드는 아�
 
 ### CI
 
-위 명령을 그대로 쓰거나 `jurplel/install-qt-action`(version `6.12.1`, 모듈 없음)을 쓴다. 쓰는 모듈은 `qtbase` 의 Widgets·Network 뿐이다.
+위 명령을 그대로 쓰거나 `jurplel/install-qt-action`(version `6.12.1`, 모듈 없음)을 쓴다. 쓰는 모듈은 `qtbase` 의 Widgets·Network 뿐이다(자동 시험을 만들 때만 Test 도 씀).
 
 ## 빌드
 
@@ -103,6 +104,16 @@ HSM_EXE="<묶음>/Contents/MacOS/hsm" HSM_DATA_DIR=<격리 데이터> build/wind
 QT_QPA_PLATFORM=offscreen build/window/hsm-window-live <사이트 폴더> <그림 폴더>
 ```
 
+### 자동 시험
+
+`hsm-window-tests` 는 「불편한 점 보내기」의 로그인, 토큰 갱신, 오류별 처리, 중복 방지, 창을 가짜 서버로 본다. 실제 GitHub 과 자격 증명 저장소에는 닿지 않고 데이터 폴더는 임시 폴더를 쓴다. CI 에서는 돌지 않는다.
+
+```sh
+cmake -S window -B build/window -DCMAKE_PREFIX_PATH=$HOME/Qt/6.12.1/macos -DHSM_TESTS=ON
+cmake --build build/window -j8
+ctest --test-dir build/window --output-on-failure
+```
+
 ## 전체 묶기
 
 창과 `hsm`(Rust)을 한 묶음에 넣고 릴리스용 zip 을 만든다. CI(`.github/workflows/build.yml`)도 같은 스크립트를 쓴다.
@@ -124,8 +135,10 @@ window/tools/package_windows.ps1 -Qt C:\Qt\6.12.1\msvc2022_64 -Window "build/win
 - 묶음 안 위치는 `PORTING.md` 「묶음 안 위치」를 따른다(맥 `Contents/MacOS/hsm`·`Contents/MacOS/Hossam Site Manager`·`Contents/Resources/hsm/assets`, Windows `hsm.exe`·`Hossam Site Manager.exe`·`hsm\assets`)
 - zip 이름(`hossam-site-manager-macos-arm64.zip`, `hossam-site-manager-windows-x64.zip`)과 안의 경로는 0.5.0 의 자동 업데이트(`hsm/update.py`)가 확인하므로 바꾸지 않는다. 맥은 `Hossam Site Manager.app/Contents/MacOS/hsm`, Windows 는 `Hossam Site Manager/Hossam Site Manager.exe` 가 zip 안에 있어야 한다
 - 번들 ID(`io.github.leekh4232.hossam-site-manager`), 이름, 아이콘은 0.5.0 과 같다
-- 맥: `macdeployqt` 뒤 쓰지 않는 플러그인(맥 스타일, gif·ico·jpeg, svg 아이콘, TLS, 네트워크 정보)과 QtSvg 를 빼고 arm64 만 남긴 뒤 임시 서명한다. 남는 것은 QtCore·QtGui·QtWidgets·QtNetwork·QtDBus(QtGui 가 링크함)와 cocoa 플랫폼 플러그인 하나
-- Windows: `windeployqt` 뒤 스타일·이미지 형식·아이콘 엔진·TLS·네트워크 정보·generic 플러그인, 번역, Qt6Svg, 소프트웨어 OpenGL, D3D 컴파일러를 뺀다. MSVC 실행 라이브러리 세 개(vcruntime140, vcruntime140_1, msvcp140)를 폴더에 넣는다
+- 맥: `macdeployqt` 뒤 쓰지 않는 플러그인(맥 스타일, gif·ico·jpeg, svg 아이콘, 네트워크 정보)과 QtSvg 를 빼고 arm64 만 남긴 뒤 임시 서명한다. 남는 것은 QtCore·QtGui·QtWidgets·QtNetwork·QtDBus(QtGui 가 링크함)와 cocoa 플랫폼 플러그인 하나
+- Windows: `windeployqt` 뒤 스타일·이미지 형식·아이콘 엔진·네트워크 정보·generic 플러그인, 번역, Qt6Svg, 소프트웨어 OpenGL, D3D 컴파일러를 뺀다. MSVC 실행 라이브러리 세 개(vcruntime140, vcruntime140_1, msvcp140)를 폴더에 넣는다
+
+- TLS 플러그인은 GitHub 에 HTTPS 로 연결하는 데 필요한 하나만 남긴다(맥 `libqsecuretransportbackend.dylib`, Windows `qschannelbackend.dll`). 둘 다 운영체제에 든 보안 기능을 쓰므로 OpenSSL 은 넣지 않는다
 
 ## 잰 값(2026-12-16, 맥 arm64)
 

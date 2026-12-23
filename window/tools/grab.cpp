@@ -3,6 +3,7 @@
 #include "backend.h"
 #include "gui.h"
 #include "gui_apache.h"
+#include "gui_feedback.h"
 #include "gui_mcp.h"
 #include "theme.h"
 
@@ -109,6 +110,10 @@ int main(int argc, char *argv[]) {
         }
         d.found(targets);
         shot("mcp", &d);
+    }
+    {
+        FeedbackDialog d(&win);
+        shot("feedback", &d);
     }
     {
         QMessageBox box(QMessageBox::Question, "모두 끄기", "관리자와 모든 사이트를 끌까요?\n창만 닫으면 사이트는 계속 열려 있습니다.",

@@ -3,7 +3,8 @@
 # - 묶음 안 위치는 PORTING.md 「묶음 안 위치」: hsm.exe(콘솔용), Hossam Site Manager.exe, hsm\assets\
 # - zip 이름과 안의 경로(Hossam Site Manager/Hossam Site Manager.exe)는 0.5.0 의 자동 업데이트(hsm/update.py)가 확인하므로 바꾸지 않음
 # - windeployqt 뒤 쓰지 않는 것을 뺌. 창은 windows 플랫폼과 Fusion 스타일, Qt 에 들어 있는 PNG 읽기만 씀
-#   styles(windows11·modernwindows 스타일), imageformats, iconengines, tls, networkinformation, generic, Qt6Svg
+#   styles(windows11·modernwindows 스타일), imageformats, iconengines, networkinformation, generic, Qt6Svg
+#   tls 는 「불편한 점 보내기」가 GitHub 에 HTTPS 로 연결할 때 쓰므로 Windows 에 든 보안 기능을 쓰는 schannel 하나만 남김
 # - MSVC 실행 라이브러리(vcruntime·msvcp)는 폴더 안에 둠. 개발자 셸(VCToolsRedistDir)에서 실행해야 함
 param(
     [Parameter(Mandatory)] [string]$Qt,
@@ -23,10 +24,12 @@ Copy-Item $Hsm (Join-Path $dir "hsm.exe")
 
 & "$Qt\bin\windeployqt.exe" --release --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime (Join-Path $dir "$name.exe")
 if ($LASTEXITCODE) { throw "windeployqt 실패" }
-foreach ($p in "styles", "imageformats", "iconengines", "tls", "networkinformation", "generic", "translations") {
+foreach ($p in "styles", "imageformats", "iconengines", "networkinformation", "generic", "translations") {
     $f = Join-Path $dir $p
     if (Test-Path $f) { Remove-Item $f -Recurse -Force }
 }
+Get-ChildItem (Join-Path $dir "tls") -File | Where-Object Name -ne "qschannelbackend.dll" | Remove-Item -Force
+if (-not (Test-Path (Join-Path $dir "tls\qschannelbackend.dll"))) { throw "TLS 플러그인(qschannelbackend.dll)이 없음" }
 foreach ($f in "Qt6Svg.dll", "opengl32sw.dll", "D3Dcompiler_47.dll", "dxcompiler.dll", "dxil.dll") {
     $p = Join-Path $dir $f
     if (Test-Path $p) { Remove-Item $p -Force }
