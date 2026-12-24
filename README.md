@@ -181,13 +181,15 @@ serve({
   fetch: app.fetch,
   hostname: process.env.HOST,
   port: Number(process.env.PORT || 3000),
-})
+}, (info) => console.log(`Hono 서버 시작: ${info.address}:${info.port}`))
 ```
 
 TypeScript 프로젝트는 두 방법으로 실행합니다.
 
 - **빌드한 `.js` 고르기(권장)**: 사이트 폴더에서 `npm run build`를 실행하고 진입점에 `dist/index.js`를 적습니다. 진입점을 비우면 이 파일을 씁니다. 앱이 빌드를 대신 하지 않으므로 코드를 바꾸면 다시 빌드한 뒤 재시작합니다.
 - **`.ts` 바로 고르기**: Node 22.18 이상(23 버전은 23.6 이상)이 타입만 지우고 실행합니다. 다른 파일은 `./app.ts`처럼 실제 확장자로 import해야 합니다. `enum`처럼 변환이 필요한 문법, `tsconfig.json`의 `paths`, `.tsx`는 쓸 수 없습니다. Hono 공식 템플릿은 `./app.js`로 import하므로 빌드해서 씁니다.
+
+**되돌리기 주의**: Hono 사이트를 등록한 뒤 0.8.0 이하 버전으로 되돌리면 옛 버전이 설정 파일을 읽지 못해 모든 사이트가 뜨지 않습니다. 되돌리기 전에 Hono 사이트를 먼저 삭제합니다. 이미 되돌렸다면 0.9.0 이상을 다시 설치하면 설정이 그대로 돌아옵니다.
 
 ## 데이터 폴더
 
