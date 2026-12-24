@@ -87,15 +87,17 @@ fn flask_entry(folder: &str) -> Option<String> {
     None
 }
 
-fn express_entry(folder: &str, package: &Map<String, Value>) -> Option<String> {
+/// hono 면 빌드 결과(dist/index.js)도 찾고, start 나 main 이 가리키는 .ts 도 받음.
+/// src/index.ts 를 스스로 고르지는 않음: 공식 템플릿처럼 ./app.js 를 import 하면 Node 가 바로 실행하지 못함
+fn node_entry(folder: &str, package: &Map<String, Value>, hono: bool) -> Option<String> {
     let start = package.get("scripts").and_then(Value::as_object).and_then(|s| {
         let cmd = s.get("start").map(py_str).unwrap_or_default();
         Regex::new(r"\bnode\s+(?:--\S+\s+)*([\w./-]+)").unwrap().captures(&cmd).map(|m| m[1].to_string())
     });
     let main = package.get("main").and_then(Value::as_str).map(str::to_string);
     let fixed = ["server.js", "app.js", "index.js", "src/server.js", "src/app.js", "src/index.js"].map(String::from);
-    let js = Regex::new(r"\.(m?js|cjs)\n?$").unwrap();
-    for name in start.into_iter().chain(main).chain(fixed) {
+    let js = Regex::new(if hono { r"\.(m?js|cjs|ts)\n?$" } else { r"\.(m?js|cjs)\n?$" }).unwrap();
+    for name in start.into_iter().chain(main).chain(hono.then(|| "dist/index.js".to_string())).chain(fixed) {
         let name = name.strip_prefix("./").unwrap_or(&name).to_string();
         for full in [name.clone(), format!("{name}.js")] {
             if js.is_match(&full) && is_file(&join(folder, &full)) {
@@ -124,14 +126,14 @@ pub fn guess(path: &str, taken: &[String]) -> Value {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
     };
-    let express = match package.get("dependencies") {
-        Some(Value::Object(d)) => d.contains_key("express"),
-        Some(Value::Array(a)) => a.iter().any(|v| v == "express"),
-        Some(Value::String(s)) => s.contains("express"),
+    let depends = |name: &str| match package.get("dependencies") {
+        Some(Value::Object(d)) => d.contains_key(name),
+        Some(Value::Array(a)) => a.iter().any(|v| v == name),
+        Some(Value::String(s)) => s.contains(name),
         _ => false,
     };
-    if express {
-        return json!({"id": id, "dir": folder, "kind": "express", "entry": express_entry(&folder, &package)});
+    if depends("express") {
+        return json!({"id": id, "dir": folder, "kind": "express", "entry": node_entry(&folder, &package, false)});
     }
     let entry = flask_entry(&folder);
     if entry.is_some() || needs_flask(&text(&join(&folder, "requirements.txt"))) {
@@ -142,6 +144,10 @@ pub fn guess(path: &str, taken: &[String]) -> Value {
     if php {
         let root = if is_file(&join(&folder, "public/index.php")) { "public" } else { "." };
         return json!({"id": id, "dir": folder, "kind": "php", "root": root});
+    }
+    // 다른 종류로 알아보던 폴더의 판정이 바뀌지 않게 맨 뒤에 봄. hono 만 있으면 Workers·Bun 용일 수 있음
+    if depends("@hono/node-server") {
+        return json!({"id": id, "dir": folder, "kind": "hono", "entry": node_entry(&folder, &package, true)});
     }
     let mut out = json!({"id": id, "dir": folder, "kind": "static"});
     if is_file(&join(&folder, "index.html")) && !is_file(&join(&folder, "public/index.html")) {
@@ -191,10 +197,11 @@ mod tests {
         b.iter().map(|x| format!("{x:02x}")).collect()
     }
 
-    // tests/test_detect.py 의 test_kind_and_entry 와 같은 경우들
+    // tests/test_detect.py 의 test_kind_and_entry 와 같은 경우들. Hono 는 Python 판에 없음
     #[test]
     fn kind_and_entry() {
         let express = r#"{"dependencies": {"express": "^5"}"#;
+        let hono = r#"{"dependencies": {"hono": "^5", "@hono/node-server": "^2"}"#;
         let cases: Vec<(Vec<(&str, String)>, (&str, Option<&str>))> = vec![
             (vec![("index.html", "".into())], ("static", Some("."))),
             (vec![("public/index.html", "".into()), ("index.html", "".into())], ("static", None)),
@@ -213,6 +220,15 @@ mod tests {
             (vec![("package.json", "{broken".into()), ("index.html", "".into())], ("static", Some("."))),
             (vec![("package.json", "[]".into())], ("static", None)),
             (vec![("public/index.php", "".into())], ("php", Some("public"))),
+            (
+                vec![("package.json", format!(r#"{hono}, "scripts": {{"start": "node dist/index.js"}}}}"#)), ("dist/index.js", "".into()), ("src/index.ts", "".into())],
+                ("hono", Some("dist/index.js")),
+            ),
+            (vec![("package.json", format!(r#"{hono}, "scripts": {{"start": "node src/index.ts"}}}}"#)), ("src/index.ts", "".into())], ("hono", Some("src/index.ts"))),
+            (vec![("package.json", format!("{hono}}}")), ("src/index.ts", "".into())], ("hono", None)),
+            (vec![("package.json", r#"{"dependencies": {"express": "^5", "@hono/node-server": "^2"}}"#.into()), ("app.js", "".into())], ("express", Some("app.js"))),
+            (vec![("package.json", format!("{hono}}}")), ("app.py", "app = Flask(__name__)".into())], ("flask", Some("app:app"))),
+            (vec![("package.json", r#"{"dependencies": {"hono": "^5"}}"#.into())], ("static", None)),
         ];
         for (files, (kind, second)) in cases {
             let files: Vec<(&str, &str)> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();

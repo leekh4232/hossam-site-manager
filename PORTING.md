@@ -450,6 +450,7 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 - 트레이에서 한 동작의 실패는 창이 보여도 늘 알림으로 보임
 - 운영체제 오류 글의 꼴: Rust 는 `No such file or directory (os error 2)`, Python 은 `[Errno 2] …`. 관리자 연결 거절, 업데이트 연결 실패(Rust 는 curl 의 오류 줄)도 같은 차이
 - 업데이트를 받다가 실패·취소하면 임시 폴더를 지움(Python 은 남김)
+- 사이트 종류 `hono` 는 Rust 판에만 있음. 종류를 알리는 오류 글에도 hono 가 더 들어감
 
 ### 맥 알림
 

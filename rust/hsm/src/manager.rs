@@ -349,7 +349,7 @@ fn patched(s: &Map<String, Value>, args: &Map<String, Value>) -> Result<Map<Stri
         }
     }
     let kind = s.get("kind").and_then(Value::as_str).unwrap_or("");
-    let has_app = matches!(kind, "flask" | "express");
+    let has_app = matches!(kind, "flask" | "express" | "hono");
     let mut merged = Map::new();
     merged.insert("lan".into(), json!(false));
     merged.insert("maxBodyMB".into(), json!(5));
@@ -361,7 +361,7 @@ fn patched(s: &Map<String, Value>, args: &Map<String, Value>) -> Result<Map<Stri
         merged.insert("maxConcurrent".into(), json!(50));
     }
     if has_app {
-        merged.insert("entry".into(), json!(if kind == "flask" { "wsgi:app" } else { "server.js" }));
+        merged.insert("entry".into(), json!(match kind { "flask" => "wsgi:app", "hono" => "dist/index.js", _ => "server.js" }));
         merged.insert("reload".into(), json!(false));
         merged.insert("maxConcurrent".into(), json!(50));
     }
@@ -392,8 +392,8 @@ fn op_add(id: &Value, kind: &Value, dir: &Value, rest: &Map<String, Value>) -> R
     if all.iter().any(|s| Value::from(s.id.as_str()) == *id) {
         crate::bail!("이미 있는 이름: {}", id.as_str().map(str::to_string).unwrap_or_else(|| id.to_string()));
     }
-    if !kind.as_str().is_some_and(|k| ["static", "flask", "express", "php"].contains(&k)) {
-        crate::bail!("종류는 static, flask, express, php 중 하나");
+    if !kind.as_str().is_some_and(|k| ["static", "flask", "express", "hono", "php"].contains(&k)) {
+        crate::bail!("종류는 static, flask, express, hono, php 중 하나");
     }
     let mut base = Map::new();
     base.insert("id".into(), id.clone());

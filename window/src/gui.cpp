@@ -31,7 +31,7 @@
 #include <QUrl>
 
 const QList<QPair<QString, QString>> KINDS = {
-    {"static", "정적(HTML)"}, {"flask", "Flask"}, {"express", "Express"}, {"php", "PHP"}};
+    {"static", "정적(HTML)"}, {"flask", "Flask"}, {"express", "Express"}, {"hono", "Hono"}, {"php", "PHP"}};
 
 QString kindName(const QString &kind) {
     for (const auto &k : KINDS) {
@@ -176,12 +176,20 @@ EditDialog::EditDialog(QWidget *parent, const std::optional<QJsonObject> &site, 
 void EditDialog::sync() {
     QString k = kind->currentData().toString();
     bool isMore = more->isChecked();
-    bool app = k == "flask" || k == "express";
+    bool app = k == "flask" || k == "express" || k == "hono";
     rootField->setVisible(!app);
     entryField->setVisible(app);
     reload->setVisible(app);
-    entry->setPlaceholderText(k == "express" ? "server.js" : "wsgi:app");
-    entryField->note->setText(k == "express" ? "앱은 환경 변수 HOST 와 PORT 로 열어야 함" : "모듈:속성 형식");
+    QString sample = "wsgi:app", hint = "모듈:속성 형식";
+    if (k == "express") {
+        sample = "server.js";
+        hint = "앱은 환경 변수 HOST 와 PORT 로 열어야 함";
+    } else if (k == "hono") {
+        sample = "dist/index.js";
+        hint = "앱은 환경 변수 HOST 와 PORT 로 열어야 함. TypeScript 는 빌드한 .js 를 고름(Node 22.18 이상이면 .ts 도 됨)";
+    }
+    entry->setPlaceholderText(sample);
+    entryField->note->setText(hint);
     appFields[0]->setVisible(app && isMore);
     appFields[1]->setVisible(k != "static" && isMore);
     limits->setVisible(isMore);

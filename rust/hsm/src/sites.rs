@@ -68,6 +68,7 @@ pub enum Kind {
     Static,
     Flask,
     Express,
+    Hono,
     Php,
 }
 
@@ -118,7 +119,7 @@ pub struct Site {
     /// static·php: dir 안의 공개 폴더
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
-    /// flask 는 모듈:속성, express 는 dir 안의 js 파일
+    /// flask 는 모듈:속성, express 는 dir 안의 js 파일, hono 는 js 나 ts 파일
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry: Option<String>,
     /// 앱이 파일을 저장할 dir 안의 폴더. DATA_DIR 로 넘김
@@ -127,7 +128,7 @@ pub struct Site {
     /// 앱에 넘길 환경 변수
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vars: Option<Vars>,
-    /// true 면 코드 파일이 바뀔 때 앱을 다시 시작함(flask·express)
+    /// true 면 코드 파일이 바뀔 때 앱을 다시 시작함(flask·express·hono)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reload: Option<bool>,
     #[serde(rename = "maxConcurrent", default, skip_serializing_if = "Option::is_none")]
@@ -161,7 +162,7 @@ impl Site {
 
     /// 관리자가 직접 띄우는 프로그램이 있음. PHP 는 사용자의 Apache 가 엶
     pub fn has_app(&self) -> bool {
-        matches!(self.kind, Kind::Flask | Kind::Express)
+        matches!(self.kind, Kind::Flask | Kind::Express | Kind::Hono)
     }
 
     /// dir 과 root 를 합친 공개 폴더(Python 의 os.path.normpath 처럼 . 과 .. 를 정리함)
@@ -270,9 +271,9 @@ fn valid_flask_entry(e: &str) -> bool {
     first(module) && module.chars().all(|c| word(c) || c == '.') && first(attr) && attr.chars().all(word)
 }
 
-/// \w[\w./-]*\.(m?js|cjs)
-fn valid_js_entry(e: &str) -> bool {
-    let ok_ext = [".js", ".mjs", ".cjs"].iter().any(|x| e.len() > x.len() && e.ends_with(x));
+/// \w[\w./-]*\.(m?js|cjs). ts 면 .ts 도 받음
+fn valid_js_entry(e: &str, ts: bool) -> bool {
+    let ok_ext = [".js", ".mjs", ".cjs"].iter().chain(ts.then_some(&".ts")).any(|x| e.len() > x.len() && e.ends_with(x));
     ok_ext && e.chars().next().is_some_and(word) && e.chars().all(|c| word(c) || matches!(c, '.' | '/' | '-'))
 }
 
@@ -284,7 +285,7 @@ pub fn check_site(s: &Map<String, Value>) -> Result<()> {
     let id = s.get("id").and_then(Value::as_str);
     must(id.is_some_and(valid_id), "이름은 영문 소문자·숫자·- 로 2~32자")?;
     let kind = text(s, "kind");
-    must(["static", "flask", "express", "php"].contains(&kind), "종류는 static, flask, express, php 중 하나")?;
+    must(["static", "flask", "express", "hono", "php"].contains(&kind), "종류는 static, flask, express, hono, php 중 하나")?;
     let dir_shown = match s.get("dir") {
         Some(Value::String(d)) => d.clone(),
         Some(Value::Null) | None => "None".into(),
@@ -294,7 +295,7 @@ pub fn check_site(s: &Map<String, Value>) -> Result<()> {
     must(is_int(s.get("port"), 1024, 65535), "포트는 1024~65535")?;
     must(s.get("lan").is_some_and(Value::is_boolean), "lan 은 true 또는 false")?;
     must(is_int(s.get("maxBodyMB"), 1, 1_000_000_000), "요청 크기 제한은 1 이상의 정수(MB)")?;
-    let has_app = matches!(kind, "flask" | "express");
+    let has_app = matches!(kind, "flask" | "express" | "hono");
     let dir = text(s, "dir");
     if !has_app {
         must(inside(s.get("root")), "공개 폴더는 사이트 폴더 안의 상대 경로")?;
@@ -305,7 +306,9 @@ pub fn check_site(s: &Map<String, Value>) -> Result<()> {
         if kind == "flask" {
             must(entry.is_some_and(valid_flask_entry), "진입점은 모듈:속성 형식, 예: wsgi:app")?;
         } else {
-            must(inside(s.get("entry")) && entry.is_some_and(valid_js_entry), "진입점은 사이트 폴더 안의 js 파일, 예: server.js")?;
+            let hono = kind == "hono";
+            let hint = if hono { "진입점은 사이트 폴더 안의 js 나 ts 파일, 예: dist/index.js" } else { "진입점은 사이트 폴더 안의 js 파일, 예: server.js" };
+            must(inside(s.get("entry")) && entry.is_some_and(|e| valid_js_entry(e, hono)), hint)?;
             let file = Path::new(dir).join(entry.unwrap_or(""));
             must(file.is_file(), format!("진입점 파일이 없음: {}", file.display()))?;
         }
@@ -374,7 +377,8 @@ mod tests {
     fn name_and_entry_rules() {
         assert!(valid_id("web") && valid_id("a-1") && !valid_id("../x") && !valid_id("A1") && !valid_id("x"));
         assert!(valid_flask_entry("wsgi:app") && valid_flask_entry("pkg.mod:create") && !valid_flask_entry("wsgi") && !valid_flask_entry("1:a"));
-        assert!(valid_js_entry("server.js") && valid_js_entry("src/app.mjs") && !valid_js_entry("server.ts") && !valid_js_entry(".js"));
+        assert!(valid_js_entry("server.js", false) && valid_js_entry("src/app.mjs", false) && !valid_js_entry("server.ts", false) && !valid_js_entry(".js", false));
+        assert!(valid_js_entry("dist/index.js", true) && valid_js_entry("src/index.ts", true) && !valid_js_entry("src/index.tsx", true) && !valid_js_entry(".ts", true));
         assert!(inside(Some(&Value::from("public"))) && !inside(Some(&Value::from("../x"))) && !inside(Some(&Value::from("/abs"))));
         assert!(reserved("port") && reserved("HSM_X") && !reserved("GREETING"));
         assert_eq!(normpath(Path::new("/a/b/../c/./d")), PathBuf::from("/a/c/d"));
@@ -386,7 +390,7 @@ mod tests {
         assert_eq!(check_site(&m).unwrap_err().0, "이름은 영문 소문자·숫자·- 로 2~32자");
         m.insert("id".into(), "web".into());
         m.insert("kind".into(), "ruby".into());
-        assert_eq!(check_site(&m).unwrap_err().0, "종류는 static, flask, express, php 중 하나");
+        assert_eq!(check_site(&m).unwrap_err().0, "종류는 static, flask, express, hono, php 중 하나");
         m.insert("kind".into(), "static".into());
         // Windows 에서 / 는 절대 경로가 아니어서 있는 절대 경로를 씀
         m.insert("dir".into(), if cfg!(windows) { "C:\\" } else { "/" }.into());

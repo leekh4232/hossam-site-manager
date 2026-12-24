@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::util::Result;
 use crate::{client, tools};
 
-const INSTRUCTIONS: &str = "이 컴퓨터에서 정적·Flask·Express·PHP 사이트를 띄우고, 사용자가 설치한 Apache 의 설정과 가상 호스트, PHP 확장을 관리함. 먼저 list 로 상태를 보고, error 면 logs 로 까닭을 확인함";
+const INSTRUCTIONS: &str = "이 컴퓨터에서 정적·Flask·Express·Hono·PHP 사이트를 띄우고, 사용자가 설치한 Apache 의 설정과 가상 호스트, PHP 확장을 관리함. 먼저 list 로 상태를 보고, error 면 logs 로 까닭을 확인함";
 
 fn use_tool(name: &str, args: &Map<String, Value>) -> Result<String> {
     let Some(tool) = tools::get(name) else { crate::bail!("없는 도구: {name}") };

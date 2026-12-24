@@ -1,4 +1,4 @@
-//! Flask·Express 앱의 패키지를 설치하고 띄울 명령을 만듦. hsm/runtime.py 대응.
+//! Flask·Express·Hono 앱의 패키지를 설치하고 띄울 명령을 만듦. hsm/runtime.py 대응.
 
 use std::path::{Path, PathBuf};
 
@@ -8,6 +8,8 @@ use crate::util::{self, HsmError, Result, WIN, home, paths};
 
 const PYTHON_MIN: i64 = 11; // 3.11
 const NODE_MIN: i64 = 22;
+/// Hono 사이트가 import 하는 패키지. 없으면 앱이 뜨지 못함
+const HONO_PACKAGES: [&str; 2] = ["hono", "@hono/node-server"];
 
 /// root 아래에서 첫 칸만 * 를 쓰는 꼴(예: "Python3*", "python.exe")을 찾아 판 번호가 큰 것부터
 fn newest(root: &Path, first: &str, rest: &str) -> Vec<PathBuf> {
@@ -157,7 +159,7 @@ pub fn prepare(s: &Site, log: &dyn Fn(&str)) -> Result<Spec> {
     if WIN {
         env.push(("HSM_STDIN_STOP".into(), "1".into()));
     }
-    if s.kind == Kind::Flask { flask(s, &folder, &env_dir, env, log) } else { express(s, &folder, &env_dir, env, log) }
+    if s.kind == Kind::Flask { flask(s, &folder, &env_dir, env, log) } else { node_app(s, &folder, &env_dir, env, log) }
 }
 
 fn flask(s: &Site, folder: &Path, env_dir: &Path, mut env: Vec<(String, String)>, log: &dyn Fn(&str)) -> Result<Spec> {
@@ -207,8 +209,24 @@ fn flask(s: &Site, folder: &Path, env_dir: &Path, mut env: Vec<(String, String)>
     })
 }
 
-fn express(s: &Site, folder: &Path, env_dir: &Path, mut env: Vec<(String, String)>, log: &dyn Fn(&str)) -> Result<Spec> {
-    let (node, version) = find("node", node_candidates(), &["--version"], |a, _| a >= NODE_MIN, &format!("Node {NODE_MIN}"))?;
+/// 옵션 없이 .ts 를 바로 실행하는 Node 인지. 22.18 과 23.6 부터 기본으로 켜짐(nodejs.org/api/typescript.html)
+fn runs_ts(major: i64, minor: i64) -> bool {
+    (major == 22 && minor >= 18) || (major, minor) >= (23, 6)
+}
+
+/// names 가운데 folder 에서 import 할 수 없는 것. Node 처럼 위 폴더의 node_modules 까지 봄
+fn missing_packages(folder: &Path, names: &[&'static str]) -> Vec<&'static str> {
+    names.iter().copied().filter(|n| !folder.ancestors().any(|d| d.join("node_modules").join(n).is_dir())).collect()
+}
+
+/// Express 와 Hono
+fn node_app(s: &Site, folder: &Path, env_dir: &Path, mut env: Vec<(String, String)>, log: &dyn Fn(&str)) -> Result<Spec> {
+    let script = s.entry.as_deref().unwrap_or("server.js");
+    let (node, version) = if script.ends_with(".ts") {
+        find("node", node_candidates(), &["--version"], runs_ts, ".ts 파일을 바로 실행하는 Node 22.18(23 은 23.6)")?
+    } else {
+        find("node", node_candidates(), &["--version"], |a, _| a >= NODE_MIN, &format!("Node {NODE_MIN}"))?
+    };
     let lock = folder.join("package-lock.json");
     // 설치 스크립트와 npm 이 같은 node 를 쓰게 PATH 맨 앞에 둠
     let node_dir = Path::new(&node).parent().map(Path::to_path_buf).unwrap_or_default();
@@ -225,7 +243,13 @@ fn express(s: &Site, folder: &Path, env_dir: &Path, mut env: Vec<(String, String
         let pkg = text(&folder.join("package.json"));
         when_changed(env_dir, &[&version, &pkg, &text(&lock)], folder.join("node_modules").exists(), install)?;
     }
-    let entry = folder.join(s.entry.as_deref().unwrap_or("server.js")).to_string_lossy().into_owned();
+    if s.kind == Kind::Hono {
+        let missing = missing_packages(folder, &HONO_PACKAGES).join(" ");
+        if !missing.is_empty() {
+            crate::bail!("Hono 사이트에 필요한 패키지가 없음: {missing}. 사이트 폴더에서 npm install {missing} 를 실행한 뒤 다시 시작함");
+        }
+    }
+    let entry = folder.join(script).to_string_lossy().into_owned();
     let mut command = vec![node];
     if WIN {
         command.extend(["--require".into(), util::assets().join("hsm_stop.cjs").to_string_lossy().into_owned()]);
@@ -244,5 +268,20 @@ mod tests {
         assert_eq!(parse_version("v22.3.1\n"), Some(("22.3.1".into(), 22, 3)));
         assert_eq!(parse_version("3.12.4"), Some(("3.12.4".into(), 3, 12)));
         assert_eq!(parse_version("Python 3.12"), None);
+        assert!(runs_ts(22, 18) && runs_ts(23, 6) && runs_ts(24, 0) && !runs_ts(22, 17) && !runs_ts(23, 5));
+    }
+
+    #[test]
+    fn hono_packages() {
+        let root = std::env::temp_dir().join(format!("hsm-hono-{}", std::process::id()));
+        let folder = root.join("apps/api");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(missing_packages(&folder, &HONO_PACKAGES), HONO_PACKAGES);
+        std::fs::create_dir_all(folder.join("node_modules/hono")).unwrap();
+        assert_eq!(missing_packages(&folder, &HONO_PACKAGES), ["@hono/node-server"]);
+        // 작업 공간(workspaces)은 위 폴더에 설치함
+        std::fs::create_dir_all(root.join("node_modules/@hono/node-server")).unwrap();
+        assert!(missing_packages(&folder, &HONO_PACKAGES).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
