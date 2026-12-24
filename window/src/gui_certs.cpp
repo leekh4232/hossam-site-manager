@@ -18,6 +18,8 @@ QString certLine(const QJsonObject &c) {
 }
 
 namespace {
+const int LAN = Qt::UserRole + 1;  // 사이트 목록의 칸에 다른 기기 접속 상태를 담는 자리
+
 void clear(QVBoxLayout *box) {
     while (QLayoutItem *item = box->takeAt(0)) {
         if (QWidget *w = item->widget()) {
@@ -159,8 +161,8 @@ CertsDialog::CertsDialog(QWidget *parent) : Form(parent) {
     box->addWidget(field("사이트", site));
     box->addWidget(field("인증서", cert));
     lan = new QCheckBox("다른 기기 접속도 켜기(갤럭시 탭에서 열려면 필요함)");
-    lan->setChecked(true);
     box->addWidget(lan);
+    connect(site, &QComboBox::activated, this, [this] { syncLan(); });
     apply = button("적용", [this] {
         request("cert_apply", {{"id", site->currentData().toString()}, {"cert", cert->currentData().toString()}, {"lan", lan->isChecked()}},
                 QStringLiteral("%1 사이트에 적용했습니다.").arg(site->currentText()));
@@ -262,15 +264,25 @@ void CertsDialog::fill(const Found &found) {
         if (!e["problem"].isString())
             cert->addItem(certLine(e), e["cert"].toString());
     }
-    for (const QJsonValue &v : found.sites)
+    for (const QJsonValue &v : found.sites) {
         site->addItem(v["id"].toString(), v["id"].toString());
+        site->setItemData(site->count() - 1, v["lan"].toBool(), LAN);
+    }
     site->setCurrentIndex(qMax(0, site->findData(siteNow)));
+    syncLan();
     // 고른 것이 없으면 방금 발급한(맨 끝) 인증서
     int at = cert->findData(certNow);
     cert->setCurrentIndex(at < 0 ? cert->count() - 1 : at);
     issue->setEnabled(canIssue);
     apply->setEnabled(site->count() && cert->count());
     qr->setEnabled(site->count());
+}
+
+void CertsDialog::syncLan() {
+    // 이 창은 접속을 켜기만 하고 끄지 않으므로, 이미 켠 사이트는 체크한 채로 막아 둠
+    bool on = site->currentData(LAN).toBool();
+    lan->setChecked(on);
+    lan->setEnabled(!on);
 }
 
 void CertsDialog::request(const QString &name, const QJsonObject &args, const QString &done) {

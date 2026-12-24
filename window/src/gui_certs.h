@@ -25,6 +25,7 @@ private:
     void add(const QString &command);  // ca_create | ca_add | cert_issue
     void forget(const QJsonObject &entry);
     void share();
+    void syncLan();  // 고른 사이트의 다른 기기 접속 상태를 보임
     QVBoxLayout *step(const QString &title, const QString &help);
     QWidget *entry(const QJsonObject &e, const QString &text, QPushButton *action);
 
