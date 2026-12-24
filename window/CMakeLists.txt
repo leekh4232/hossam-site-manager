@@ -37,6 +37,7 @@ add_library(hsm_window_core STATIC
     src/gui.cpp src/gui.h
     src/gui_apache.cpp src/gui_apache.h
     src/gui_mcp.cpp src/gui_mcp.h
+    src/gui_certs.cpp src/gui_certs.h
     src/credential.cpp src/credential.h
     src/feedback.cpp src/feedback.h
     src/gui_feedback.cpp src/gui_feedback.h

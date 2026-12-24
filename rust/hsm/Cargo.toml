@@ -22,9 +22,10 @@ sha2 = { version = "0.11.3", default-features = false, features = ["oid"] }
 
 # 묶음마다 더하는 크레이트는 자기 칸에만 적어 합칠 때 줄이 겹치지 않게 함. 더하면 PORTING.md 표에도 적음
 # ---- 묶음 A (관리자 핵심)
-# 인증서 검사: CA 서명 확인과 Ed25519 키의 공개 키 계산만 씀. 인증서 해석은 tls.rs 가 직접 함
+# 인증서 검사와 발급(CA 서명). 인증서 해석은 tls.rs, 만들기는 issue.rs 가 직접 함
 # 인증서 서명 확인과 Ed25519 공개 키 계산. C 빌드가 없는 순수 Rust 라 맥에서 Windows 용 cargo check 가 됨
-rsa = { version = "0.10", default-features = false, features = ["pkcs1v15"] }
+# getrandom: CA 키로 서명할 때 계산 시간으로 키가 드러나지 않게 난수를 섞음
+rsa = { version = "0.10", default-features = false, features = ["pkcs1v15", "getrandom"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 p384 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 ed25519-dalek = { version = "3", default-features = false }

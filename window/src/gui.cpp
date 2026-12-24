@@ -1,6 +1,7 @@
 #include "gui.h"
 
 #include "gui_apache.h"
+#include "gui_certs.h"
 #include "gui_feedback.h"
 #include "gui_mcp.h"
 #include "qr.h"
@@ -114,11 +115,16 @@ EditDialog::EditDialog(QWidget *parent, const std::optional<QJsonObject> &site, 
     key = text(tls.value("key"));
     caCert = text(ca.value("cert"));
     caPort = number(ca.value("port"));
-    QList<QWidget *> fields = {field("인증서 파일", picker(cert)), field("키 파일", picker(key)),
-                               field("휴대폰에 설치할 CA 인증서(선택)", picker(caCert)), field("CA 내려받기 포트", caPort)};
+    issued = new QComboBox;
+    issued->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    issued->addItem("파일을 직접 고름");
+    QList<QWidget *> fields = {field("발급한 인증서", issued, "고르면 아래의 인증서, 키, CA 인증서를 채움"), field("인증서 파일", picker(cert)), field("키 파일", picker(key)),
+                               field("휴대폰에 설치할 CA 인증서(선택)", picker(caCert)), field("CA 내려받기 포트", caPort, "비우면 빈 포트를 고름")};
     for (QWidget *w : fields)
         form->addWidget(w);
     toggled(useTls, fields);
+    inBackground(this, [] { return Backend::post("certs").toObject()["certs"].toArray(); },
+                 [this](const QJsonArray &found) { showIssued(found); }, [](const QString &) {});
 
     more = new QCheckBox("고급 설정 보기");
     form->addWidget(more);
@@ -194,6 +200,32 @@ void EditDialog::sync() {
     appFields[1]->setVisible(k != "static" && isMore);
     limits->setVisible(isMore);
     concurrentField->setVisible(k != "static");
+}
+
+void EditDialog::showIssued(const QJsonArray &certs) {
+    for (const QJsonValue &c : certs) {
+        if (!c["problem"].isString())
+            issued->addItem(certLine(c.toObject()), c.toObject());
+    }
+    // 적힌 경로가 발급한 인증서면 그것을 고른 것으로 보임
+    auto match = [this] {
+        int at = 0;
+        for (int i = 1; i < issued->count(); ++i) {
+            if (issued->itemData(i).toJsonObject()["cert"].toString() == cert->text().trimmed())
+                at = i;
+        }
+        issued->setCurrentIndex(at);
+    };
+    match();
+    connect(cert, &QLineEdit::textChanged, this, match);
+    connect(issued, &QComboBox::activated, this, [this](int i) {
+        if (i == 0)
+            return;
+        QJsonObject c = issued->itemData(i).toJsonObject();
+        cert->setText(c["cert"].toString());
+        key->setText(c["key"].toString());
+        caCert->setText(c["ca"].toString());
+    });
 }
 
 QJsonObject EditDialog::values() {
@@ -585,6 +617,8 @@ SiteCard::SiteCard(Window *window, const QJsonObject &s) {
     QStringList parts = QStringList{kindName(s["kind"].toString())} + where;
     if (truthy(s["authUser"]))
         parts << "비밀번호 보호";
+    if (truthy(s["certExpires"]))
+        parts << QStringLiteral("인증서 %1까지").arg(s["certExpires"].toString());
     QLabel *info = label(parts.join("&nbsp;&nbsp;·&nbsp;&nbsp;"), "muted", true);
     info->setTextFormat(Qt::RichText);
     info->setOpenExternalLinks(true);
@@ -676,11 +710,13 @@ Window::Window() {
     auto *lay = new QVBoxLayout(body);
     lay->setContentsMargins(24, 18, 24, 16);
     lay->setSpacing(14);
+    certs = button("인증서", [this] { openCerts(); });
+    certs->setEnabled(false);
     apache = button("Apache · PHP 설정", [this] { openApache(); });
     apache->setEnabled(false);
     addHost = button("가상 호스트 추가", [this] { vhost(std::nullopt); });
     addHost->hide();
-    lay->addLayout(row({label(TITLE, "brand"), apache, addHost, add}, 1));
+    lay->addLayout(row({label(TITLE, "brand"), certs, apache, addHost, add}, 1));
     auto *notice = new QHBoxLayout;
     notice->addWidget(note, 1);
     notice->addWidget(wake);
@@ -739,6 +775,7 @@ void Window::started() {
     ready = true;
     add->setEnabled(true);
     apache->setEnabled(true);
+    certs->setEnabled(true);
     refresh();
     timer->start();
     loadAutostart();
@@ -917,6 +954,11 @@ void Window::edit(const std::optional<QJsonObject> &s, const QJsonObject &preset
 
 void Window::openApache() {
     ApacheDialog(this).exec();
+    refresh();
+}
+
+void Window::openCerts() {
+    CertsDialog(this).exec();
     refresh();
 }
 

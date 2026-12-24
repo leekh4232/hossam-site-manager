@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 
 use crate::proc::{Proc, ProcState, cleanup_orphans};
 use crate::sites::{EDITABLE, Kind, Site, State, check_site};
-use crate::tls::{check_tls, read_ca};
+use crate::tls::{self, check_tls, read_ca};
 use crate::util::{self, HsmError, Result, WIN, paths};
 use crate::{caddy, runtime, watch};
 
@@ -113,10 +113,12 @@ fn port_problem(s: &Site, sites: &[Site]) -> Option<String> {
 }
 
 /// 검사를 통과하면 Site 로 바꿔 돌려줌
-fn check_new(m: Map<String, Value>) -> Result<Site> {
+fn check_new(mut m: Map<String, Value>) -> Result<Site> {
+    let all = sites();
+    fill_ca_port(&mut m, &all)?;
     check_site(&m)?;
     let s = Site::from_map(m)?;
-    if let Some(why) = port_problem(&s, &sites()) {
+    if let Some(why) = port_problem(&s, &all) {
         return Err(HsmError(why));
     }
     Ok(s)
@@ -278,11 +280,18 @@ fn view(s: &Site) -> Value {
             }
         }
     }
+    let host = if s.lan { util::lan_host() } else { None };
+    let site_cert = s.tls.as_ref().and_then(|t| tls::load_cert(&t.cert).ok());
+    let site_cert = site_cert.as_deref().and_then(tls::parse_cert);
+    if let (Some(c), Some(h)) = (&site_cert, &host) {
+        if !tls::hosts(c).contains(h) {
+            warnings.push(format!("지금 접속 주소 {h} 가 인증서에 없어 다른 기기의 브라우저가 경고함. 이 주소를 넣은 인증서를 새로 발급해 고름"));
+        }
+    }
     if s.auth.is_some() && s.lan && s.tls.is_none() {
         warnings.push("HTTPS 가 아니라 비밀번호가 암호화되지 않고 전송됨".to_string());
     }
     let scheme = if s.tls.is_some() { "https" } else { "http" };
-    let host = if s.lan { util::lan_host() } else { None };
     // 비밀번호 해시와 환경 변수 값은 목록에 넣지 않음
     let mut out: Map<String, Value> = s.to_map().into_iter().filter(|(k, _)| !["auth", "vars", "stopped", "innerPort"].contains(&k.as_str())).collect();
     out.insert("state".into(), json!(state));
@@ -290,6 +299,7 @@ fn view(s: &Site) -> Value {
     out.insert("warnings".into(), json!(warnings));
     out.insert("url".into(), json!(format!("{scheme}://127.0.0.1:{}/", s.port)));
     out.insert("lanUrl".into(), json!(host.map(|h| format!("{scheme}://{h}:{}/", s.port))));
+    out.insert("certExpires".into(), json!(site_cert.map(|c| crate::certs::date(c.not_after))));
     out.insert("authUser".into(), json!(s.auth.as_ref().map(|a| a.user.clone())));
     out.insert("varNames".into(), json!(s.vars.as_ref().map(|v| v.keys().cloned().collect::<Vec<_>>()).unwrap_or_default()));
     Value::Object(out)
@@ -427,6 +437,31 @@ fn op_update(id: &str, changes: &Map<String, Value>) -> Result<Value> {
         start_app(&s);
     }
     Ok(view(&s))
+}
+
+/// CA 내려받기 포트를 비워 두면(null) 빈 포트를 고름
+fn fill_ca_port(m: &mut Map<String, Value>, sites: &[Site]) -> Result<()> {
+    if m.get("ca").and_then(|c| c.get("port")).is_some_and(Value::is_null) {
+        let mut port = free_port(AUTO_PORTS, sites)?;
+        if m.get("port") == Some(&json!(port)) {
+            port = free_port(port + 1..AUTO_PORTS.end, sites)?;
+        }
+        m["ca"]["port"] = json!(port);
+    }
+    Ok(())
+}
+
+/// 발급한 인증서와 그 공개 CA 를 사이트에 적용함. lan 이 true 면 다른 기기 접속도 켬
+fn op_cert_apply(id: &str, cert: &str, lan: bool) -> Result<Value> {
+    let (key, ca) = crate::certs::find_issued(cert)?;
+    let port = find(id)?.ca.map(|c| c.port);
+    let mut changes = Map::new();
+    changes.insert("tls".into(), json!({"cert": cert, "key": key}));
+    changes.insert("ca".into(), json!({"cert": ca, "port": port}));
+    if lan {
+        changes.insert("lan".into(), json!(true));
+    }
+    op_update(id, &changes)
 }
 
 fn op_remove(id: &str) -> Result<Value> {
@@ -592,6 +627,7 @@ fn site_call(name: &str, args: &Map<String, Value>) -> Option<Result<Value>> {
             let changes: Map<String, Value> = args.iter().filter(|(k, _)| k.as_str() != "id").map(|(k, v)| (k.clone(), v.clone())).collect();
             op_update(&id_text(v[0]), &changes)
         }),
+        "cert_apply" => take(name, args, &["id", "cert"], &["lan"], false).and_then(|v| op_cert_apply(&id_text(v[0]), &id_text(v[1]), v[2].is_some_and(truthy))),
         _ => return None,
     })
 }
@@ -603,7 +639,7 @@ const READ_ONLY: &[&str] = &["list", "get", "logs", "share"];
 /// 사이트 명령은 여기서, 나머지는 각 모듈의 call 이 맡음.
 /// 사이트를 바꾸는 명령은 사이트 잠금을 쥠. Apache·PHP 를 바꾸는 명령은 apache::lock() 이 막음(apply_sites 도 같은 잠금을 씀)
 pub fn call(name: &str, args: &Map<String, Value>) -> Result<Value> {
-    if matches!(name, "list" | "get" | "add" | "update" | "remove" | "start" | "stop" | "restart" | "logs" | "share") {
+    if matches!(name, "list" | "get" | "add" | "update" | "remove" | "start" | "stop" | "restart" | "logs" | "share" | "cert_apply") {
         if let Some(why) = M.broken.lock().unwrap().clone() {
             return Err(HsmError(why));
         }
@@ -611,7 +647,7 @@ pub fn call(name: &str, args: &Map<String, Value>) -> Result<Value> {
         return site_call(name, args).unwrap();
     }
     type Call = fn(&str, &Map<String, Value>) -> Option<Result<Value>>;
-    let modules: [Call; 7] = [
+    let modules: [Call; 8] = [
         crate::apache::call,
         crate::php::call,
         crate::detect::call,
@@ -619,6 +655,7 @@ pub fn call(name: &str, args: &Map<String, Value>) -> Result<Value> {
         crate::autostart::call,
         crate::update::call,
         crate::mcp_setup::call,
+        crate::certs::call,
     ];
     modules.iter().find_map(|f| f(name, args)).unwrap_or_else(|| Err(HsmError(format!("없는 명령: {name}"))))
 }

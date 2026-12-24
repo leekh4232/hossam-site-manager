@@ -32,7 +32,7 @@ public:
     QJsonObject values();  // 잘못 적었으면 HsmError
 
     QLineEdit *id, *dir, *root, *entry, *port, *user, *password, *cert, *key, *caCert, *caPort, *dataDir, *body, *concurrent;
-    QComboBox *kind;
+    QComboBox *kind, *issued;
     QCheckBox *lan, *reload, *useAuth, *useTls, *more;
     QPlainTextEdit *vars;
     QLabel *fail;
@@ -40,6 +40,7 @@ public:
 
 private:
     void sync();
+    void showIssued(const QJsonArray &certs);
     void failed(const QString &message);
     void doSave();
     void doRemove();
@@ -146,7 +147,7 @@ public:
     void checkFromTray();
     void started();
 
-    QPushButton *add, *wake, *apache, *addHost, *check;
+    QPushButton *add, *wake, *certs, *apache, *addHost, *check;
     QLabel *note;
     QCheckBox *autoStart;
     QVBoxLayout *list;
@@ -165,6 +166,7 @@ private:
     void request(const QString &name, const QJsonObject &args);
     void openApache();
     void openMcp();
+    void openCerts();
     void setAutostart(bool on);
     void loadAutostart();
     void shutDown();

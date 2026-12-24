@@ -93,6 +93,7 @@ pub mod paths {
 
     pub fn config() -> PathBuf { data().join("config.json") }
     pub fn sites() -> PathBuf { data().join("sites.json") }
+    pub fn certs() -> PathBuf { data().join("certs.json") }
     pub fn token() -> PathBuf { data().join("token") }
     pub fn logs() -> PathBuf { data().join("logs") }
     pub fn manager_log() -> PathBuf { logs().join("manager.log") }
@@ -327,9 +328,18 @@ pub fn ensure_data_dir() -> Result<()> {
     }
     if WIN {
         // Windows 는 모드 비트가 없어 상속을 끊고 사용자와 SYSTEM(S-1-5-18)만 남김
-        let dir = data().to_string_lossy().into_owned();
-        let me = format!("{}:(OI)(CI)F", windows_user());
-        run(&["icacls", &dir, "/inheritance:r", "/grant:r", &me, "*S-1-5-18:(OI)(CI)F"], None, &[], 30.0, None);
+        let _ = only_me(data(), "(OI)(CI)F");
+    }
+    Ok(())
+}
+
+/// Windows 에서 파일이나 폴더를 이 사용자와 SYSTEM 만 쓰게 함. rights 는 icacls 의 권한 글자
+pub fn only_me(path: &Path, rights: &str) -> Result<()> {
+    let me = format!("{}:{rights}", windows_user());
+    let system = format!("*S-1-5-18:{rights}");
+    let (code, text) = run(&["icacls", &path.to_string_lossy(), "/inheritance:r", "/grant:r", &me, &system], None, &[], 30.0, None);
+    if code != 0 {
+        crate::bail!("권한을 정하지 못함: {}", text.trim());
     }
     Ok(())
 }

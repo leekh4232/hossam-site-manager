@@ -136,7 +136,7 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 | `serde`, `serde_json`(`preserve_order`) | JSON 전체 | 사실상 표준. `preserve_order` 로 sites.json 의 항목 순서를 지킴 |
 | `sha2`(기본 기능 끔) | 자동 시작·중복 실행 이름, Caddy 체크섬(SHA-512), 업데이트 해시 | 작고 순수 Rust |
 | `getrandom` | 관리자 토큰 | OS 난수만 부르는 작은 크레이트 |
-| `rsa`(`pkcs1v15` 만), `p256`·`p384`(`ecdsa` 만), `ed25519-dalek`, `sha1`(기본 기능 모두 끔) | 인증서 서명 확인(RSA PKCS#1 v1.5 SHA-1·256·384·512, ECDSA P-256·P-384, Ed25519), Ed25519 개인 키에서 공개 키 계산(키 짝 확인) | 순수 Rust 라 C 빌드가 없어 맥에서 Windows 용 `cargo check` 가 됨. 처음 고른 `ring` 은 C 코드를 빌드해 맥에서 Windows 용 확인이 `assert.h` 없음으로 멈췄음. 바꾼 뒤 실행 파일이 약 99KB 작아졌고 상주 메모리는 같음(쉴 때 돌지 않음). X.509·PEM 해석은 `tls.rs` 가 직접 함 |
+| `rsa`(`pkcs1v15` 만), `p256`·`p384`(`ecdsa` 만), `ed25519-dalek`, `sha1`(기본 기능 모두 끔) | 인증서 서명 확인(RSA PKCS#1 v1.5 SHA-1·256·384·512, ECDSA P-256·P-384, Ed25519), Ed25519 개인 키에서 공개 키 계산(키 짝 확인). `issue.rs` 의 P-256 키 만들기와 CA 서명(RSA 는 `getrandom` 기능을 켜 서명할 때 난수를 섞음) | 순수 Rust 라 C 빌드가 없어 맥에서 Windows 용 `cargo check` 가 됨. 처음 고른 `ring` 은 C 코드를 빌드해 맥에서 Windows 용 확인이 `assert.h` 없음으로 멈췄음. 바꾼 뒤 실행 파일이 약 99KB 작아졌고 상주 메모리는 같음(쉴 때 돌지 않음). X.509·PEM 해석은 `tls.rs` 가 직접 함 |
 | `regex-lite` | 묶음 C: httpd.conf·php.ini 를 Python 과 같은 정규식으로 고침 | 유니코드 표 없는 작은 판. `\w`·`\s`·`\d` 가 ASCII 만 봄 |
 | `libc`(유닉스) | 프로세스 묶음 끝내기(`killpg`), 살아 있는지(`kill 0`), 신호 처리(`signal`, `pipe`) | 함수 선언만 있음 |
 | `objc2`, `objc2-foundation`, `objc2-app-kit`(맥) | 트레이, 데스크톱 앱 설치 확인(`NSWorkspace`) | 필요한 클래스만 기능으로 켬. 기본 기능은 꺼서 다른 프레임워크를 끌어오지 않음 |
@@ -172,6 +172,7 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 | `proc.py` | `proc.rs` | 됨 | A |
 | `runtime.py` | `runtime.rs` | 됨 | A |
 | `caddy.py` | `caddy.rs` | 됨 | A |
+| 없음 | `issue.rs`(CA·인증서 만들기), `certs.rs`(목록·저장·신뢰 등록) | 0.9.0 뒤에 더함. 외부 `openssl` 과 새 크레이트를 쓰지 않음 | - |
 | `tls.py` | `tls.rs` | 됨(Python 의 `cryptography` 대신 DER 직접 해석 + RustCrypto) | A |
 | `watch.py` | `watch.rs` | 됨 | A |
 | `client.py` | `client.rs` | 됨 | B |
@@ -322,11 +323,17 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 | 사이트 지우기 | `remove` | `{id}` | `{removed}` |
 | 시작·중지·재시작 | `start`·`stop`·`restart` | `{id}` | 사이트 보기 |
 | 로그 창 | `logs` | `{id, kind, lines}` | `{id, kind, path, text}` |
+| 인증서 창 | `certs` | `{}` | `{cas, certs, hosts, range, maxDays}`. 키는 경로만 있고 내용은 없음 |
+| CA 만들기·가져오기 | `ca_create`·`ca_add` | `{name, dir}`·`{cert, key}` | `{cert}` 등 경로 |
+| 인증서 발급 | `cert_issue` | `{ca, name, dir, hosts, days}`. `hosts` 는 `192.168.0.1~254` 도 받음 | `{cert, key}` 경로 |
+| 목록에서 빼기 | `cert_forget` | `{cert}` | `{}` |
+| 이 컴퓨터의 신뢰 등록·해제 | `ca_trust` | `{ca, on}`. 사용자가 운영체제 창에 답할 때까지 최대 180초 | `{trust: user, all, no 중 하나}` |
+| 사이트에 적용 | `cert_apply` | `{id, cert, lan}` | 사이트 보기 |
 | 공유(QR) | `share` | `{id}` | `{url, ca: null 또는 {url, sha256}}` |
 | Apache 창 | `apache`, `apache_control`, `apache_settings`, `apache_module`, `vhost`, `vhost_remove` | 도구와 같음 | 도구와 같음 |
 | PHP | `php_settings`, `php_connect`, `php_extension`, `php_job` | 도구와 같음 | 도구와 같음 |
 
-사이트 보기: `id, kind, dir, port, lan, maxBodyMB, root, entry, dataDir, reload, maxConcurrent, tls, ca` 중 있는 것 + `state, message, warnings, url, lanUrl, authUser, varNames`(Python `manager._view`).
+사이트 보기: `id, kind, dir, port, lan, maxBodyMB, root, entry, dataDir, reload, maxConcurrent, tls, ca` 중 있는 것 + `state, message, warnings, url, lanUrl, certExpires, authUser, varNames`(Python `manager._view`).
 
 ### 관리자 켜고 끄기
 

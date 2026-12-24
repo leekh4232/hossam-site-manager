@@ -6,11 +6,13 @@
 mod apache;
 mod autostart;
 mod caddy;
+mod certs;
 mod cli;
 mod client;
 mod detect;
 mod editor;
 mod httpdconf;
+mod issue;
 mod manager;
 mod mcp;
 mod mcp_setup;

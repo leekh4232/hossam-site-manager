@@ -8,7 +8,7 @@ use std::path::Path;
 
 use crate::util::{HsmError, Result, now_secs, sha256_hex};
 
-fn need(what: &str, path: &str) -> Result<()> {
+pub(crate) fn need(what: &str, path: &str) -> Result<()> {
     if !Path::new(path).is_file() {
         crate::bail!("{what} 파일이 없음: {path}");
     }
@@ -18,7 +18,7 @@ fn need(what: &str, path: &str) -> Result<()> {
 // ---- PEM
 
 /// (이름, 머리글 줄들, 내용) 목록. 예: ("CERTIFICATE", [], DER)
-fn pem_blocks(text: &str) -> Vec<(String, Vec<String>, Option<Vec<u8>>)> {
+pub(crate) fn pem_blocks(text: &str) -> Vec<(String, Vec<String>, Option<Vec<u8>>)> {
     let mut out = Vec::new();
     let mut lines = text.lines();
     while let Some(line) = lines.next() {
@@ -68,14 +68,14 @@ fn base64(text: &str) -> Option<Vec<u8>> {
 
 /// DER 값 하나: 꼬리표, 내용, 꼬리표부터 끝까지의 원래 바이트
 #[derive(Clone, Copy)]
-struct Tlv<'a> {
-    tag: u8,
-    body: &'a [u8],
-    raw: &'a [u8],
+pub(crate) struct Tlv<'a> {
+    pub tag: u8,
+    pub body: &'a [u8],
+    pub raw: &'a [u8],
 }
 
 /// 맨 앞의 값 하나와 나머지
-fn tlv(data: &[u8]) -> Option<(Tlv<'_>, &[u8])> {
+pub(crate) fn tlv(data: &[u8]) -> Option<(Tlv<'_>, &[u8])> {
     let tag = *data.first()?;
     let first = *data.get(1)? as usize;
     let (len, head) = if first < 0x80 {
@@ -99,7 +99,7 @@ fn tlv(data: &[u8]) -> Option<(Tlv<'_>, &[u8])> {
 }
 
 /// SEQUENCE 안의 값들
-fn items(body: &[u8]) -> Option<Vec<Tlv<'_>>> {
+pub(crate) fn items(body: &[u8]) -> Option<Vec<Tlv<'_>>> {
     let mut out = Vec::new();
     let mut rest = body;
     while !rest.is_empty() {
@@ -111,7 +111,7 @@ fn items(body: &[u8]) -> Option<Vec<Tlv<'_>>> {
 }
 
 /// INTEGER 의 앞쪽 0 을 뺀 값(비교용)
-fn int_bytes(b: &[u8]) -> &[u8] {
+pub(crate) fn int_bytes(b: &[u8]) -> &[u8] {
     let mut b = b;
     while b.len() > 1 && b[0] == 0 {
         b = &b[1..];
@@ -120,28 +120,36 @@ fn int_bytes(b: &[u8]) -> &[u8] {
 }
 
 /// BIT STRING 의 내용(앞의 남는 비트 수 한 바이트를 뺌)
-fn bits(t: Tlv<'_>) -> Option<&[u8]> {
+pub(crate) fn bits(t: Tlv<'_>) -> Option<&[u8]> {
     (t.tag == 0x03 && !t.body.is_empty()).then(|| &t.body[1..])
 }
 
-const OID_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
-const OID_EC: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
+pub(crate) const OID_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+pub(crate) const OID_EC: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
 const OID_ED25519: &[u8] = &[0x2b, 0x65, 0x70];
-const OID_P256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
-const OID_P384: &[u8] = &[0x2b, 0x81, 0x04, 0x00, 0x22];
-const OID_BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1d, 0x13];
+pub(crate) const OID_P256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+pub(crate) const OID_P384: &[u8] = &[0x2b, 0x81, 0x04, 0x00, 0x22];
+pub(crate) const OID_BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1d, 0x13];
+pub(crate) const OID_SUBJECT_ALT_NAME: &[u8] = &[0x55, 0x1d, 0x11];
+
+pub(crate) const SHA256_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
+const SHA384_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c];
+const SHA512_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d];
+const SHA1_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x05];
+pub(crate) const ECDSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
+pub(crate) const ECDSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03];
 
 /// 인증서에서 쓰는 부분
-struct Cert<'a> {
+pub(crate) struct Cert<'a> {
     tbs: &'a [u8],
     version: i64,
     issuer: &'a [u8],
-    subject: &'a [u8],
-    not_after: f64,
-    spki: Tlv<'a>,
+    pub subject: &'a [u8],
+    pub not_after: f64,
+    pub spki: Tlv<'a>,
     sig_alg: &'a [u8],
     signature: &'a [u8],
-    is_ca: bool,
+    pub is_ca: bool,
 }
 
 /// UTCTime(YYMMDDHHMMSSZ)·GeneralizedTime(YYYYMMDDHHMMSSZ) → 1970년부터 초
@@ -167,7 +175,7 @@ fn der_time(t: Tlv) -> Option<f64> {
     Some((days * 86400 + h * 3600 + mi * 60 + se) as f64)
 }
 
-fn parse_cert(der: &[u8]) -> Option<Cert<'_>> {
+pub(crate) fn parse_cert(der: &[u8]) -> Option<Cert<'_>> {
     let (outer, _) = tlv(der)?;
     let top = items(outer.body)?;
     let (tbs, alg, sig) = (top.first()?, top.get(1)?, top.get(2)?);
@@ -216,7 +224,7 @@ fn parse_cert(der: &[u8]) -> Option<Cert<'_>> {
 }
 
 /// (알고리즘 OID, 곡선 OID 또는 빈 것, 공개 키 바이트)
-fn spki_parts(spki: Tlv<'_>) -> Option<(&[u8], &[u8], &[u8])> {
+pub(crate) fn spki_parts(spki: Tlv<'_>) -> Option<(&[u8], &[u8], &[u8])> {
     let parts = items(spki.body)?;
     let alg = items(parts.first()?.body)?;
     let curve = alg.get(1).filter(|p| p.tag == 0x06).map(|p| p.body).unwrap_or(&[]);
@@ -224,19 +232,14 @@ fn spki_parts(spki: Tlv<'_>) -> Option<(&[u8], &[u8], &[u8])> {
 }
 
 /// issuer 의 공개 키로 cert 의 서명을 확인함
-fn signed_by(cert: &Cert, issuer: &Cert) -> bool {
-    if cert.issuer != issuer.subject {
-        return false;
-    }
-    let Some((_, curve, key)) = spki_parts(issuer.spki) else { return false };
-    const SHA256_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
-    const SHA384_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c];
-    const SHA512_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d];
-    const SHA1_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x05];
-    const ECDSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
-    const ECDSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03];
-    let (msg, sig) = (cert.tbs, cert.signature);
-    match cert.sig_alg {
+pub(crate) fn signed_by(cert: &Cert, issuer: &Cert) -> bool {
+    cert.issuer == issuer.subject && verify(issuer.spki, cert.sig_alg, cert.tbs, cert.signature)
+}
+
+/// 공개 키로 msg 의 서명을 확인함
+pub(crate) fn verify(spki: Tlv, sig_alg: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    let Some((_, curve, key)) = spki_parts(spki) else { return false };
+    match sig_alg {
         SHA256_RSA => rsa_verify::<sha2::Sha256>(key, msg, sig),
         SHA384_RSA => rsa_verify::<sha2::Sha384>(key, msg, sig),
         SHA512_RSA => rsa_verify::<sha2::Sha512>(key, msg, sig),
@@ -253,7 +256,7 @@ fn signed_by(cert: &Cert, issuer: &Cert) -> bool {
     }
 }
 
-fn hash<D: sha2::Digest>(msg: &[u8]) -> Vec<u8> {
+pub(crate) fn hash<D: sha2::Digest>(msg: &[u8]) -> Vec<u8> {
     D::digest(msg).to_vec()
 }
 
@@ -359,8 +362,42 @@ fn matches(key: &KeyRead, spki: Tlv) -> bool {
     }
 }
 
-fn first_cert(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn first_cert(text: &str) -> Option<Vec<u8>> {
     pem_blocks(text).into_iter().find(|(l, _, _)| l == "CERTIFICATE").and_then(|(_, _, d)| d)
+}
+
+/// 확장의 값(OCTET STRING 의 내용)
+pub(crate) fn extension<'a>(cert: &Cert<'a>, oid: &[u8]) -> Option<&'a [u8]> {
+    let fields = items(tlv(cert.tbs)?.0.body)?;
+    let all = items(items(fields.iter().find(|f| f.tag == 0xa3)?.body)?.first()?.body)?;
+    all.into_iter().find_map(|e| {
+        let parts = items(e.body)?;
+        (parts.first()?.body == oid).then(|| parts.last().map(|v| v.body))?
+    })
+}
+
+/// 인증서가 맞는 이름과 IP(SAN)
+pub(crate) fn hosts(cert: &Cert) -> Vec<String> {
+    let names = extension(cert, OID_SUBJECT_ALT_NAME).and_then(|v| items(tlv(v)?.0.body)).unwrap_or_default();
+    names
+        .iter()
+        .filter_map(|n| match n.tag {
+            0x82 => Some(String::from_utf8_lossy(n.body).into_owned()),
+            0x87 => <[u8; 4]>::try_from(n.body)
+                .map(|b| std::net::IpAddr::from(b).to_string())
+                .or_else(|_| <[u8; 16]>::try_from(n.body).map(|b| std::net::IpAddr::from(b).to_string()))
+                .ok(),
+            _ => None,
+        })
+        .collect()
+}
+
+/// 인증서 파일의 첫 인증서(DER)
+pub(crate) fn load_cert(path: &str) -> Result<Vec<u8>> {
+    need("인증서", path)?;
+    first_cert(&String::from_utf8_lossy(&std::fs::read(path)?))
+        .filter(|der| parse_cert(der).is_some())
+        .ok_or_else(|| HsmError(format!("인증서를 읽지 못함(PEM 형식이어야 함): {path}")))
 }
 
 /// 만료까지 남은 날. 쓸 수 없으면 HsmError
