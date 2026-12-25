@@ -57,6 +57,15 @@ AI는 도구 설명을 읽는 데도 토큰을 씁니다. 짧은 일 하나만 �
 - 처음 열 때 맥이 막으면 시스템 설정의 「개인정보 보호 및 보안」에서 「그래도 열기」를 누릅니다.
 - Apple 칩(M1 이후) 맥에서만 실행됩니다.
 
+### Homebrew로 설치
+
+맥에서는 [Homebrew](https://brew.sh/)로도 설치할 수 있습니다. 서명이 없는 앱이라 처음 열기 전에 둘째 명령을 한 번 실행합니다. 이 명령은 macOS의 확인 절차를 건너뛰므로 믿을 수 있을 때만 씁니다.
+
+```sh
+brew install --cask leekh4232/tap/hossam-site-manager
+xattr -dr com.apple.quarantine "/Applications/Hossam Site Manager.app"
+```
+
 ### 윈도우
 
 - 0.6.1부터 윈도우용도 맥과 같은 Rust·Qt 판으로 나옵니다.
