@@ -5,7 +5,7 @@
 //! 만드는 파일은 Python 판과 글자까지 같아야 함(두 판이 같은 데이터 폴더를 번갈아 쓸 수 있음).
 
 use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -227,12 +227,89 @@ pub(crate) fn read(path: &str) -> std::io::Result<String> {
     Ok(decode(&std::fs::read(path)?))
 }
 
-/// 권한과 링크를 그대로 둠(임시 파일로 바꿔치지 않음)
+/// 디스크가 가득 차도 사용자의 설정이 잘리지 않게, 옆에 다 쓴 뒤 바꿔 넣음. 링크와 권한은 그대로 둠
 pub(crate) fn write(path: &str, text: &str) -> std::io::Result<()> {
-    if let Some(dir) = Path::new(path).parent() {
-        std::fs::create_dir_all(dir)?;
+    Staged::new(path, text)?.place()
+}
+
+/// 바꿔 넣을 준비가 된 설정 파일. place 하기 전까지 원래 파일은 그대로임
+struct Staged {
+    /// 링크가 가리키는 실제 파일
+    path: PathBuf,
+    /// 바꿔 넣을 수 없는 파일(새 파일, 주인이 다른 파일 등)이면 None 이고 그 자리에 씀
+    tmp: Option<PathBuf>,
+    bytes: Vec<u8>,
+}
+
+impl Staged {
+    fn new(path: &str, text: &str) -> std::io::Result<Staged> {
+        use std::io::Write;
+        if let Some(dir) = Path::new(path).parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut s = Staged { path: std::fs::canonicalize(path).unwrap_or_else(|_| path.into()), tmp: None, bytes: encode(text) };
+        if !s.path.exists() {
+            return Ok(s);
+        }
+        #[cfg(unix)]
+        let old = std::fs::metadata(&s.path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if old.uid() != unsafe { libc::geteuid() } || old.nlink() > 1 {
+                return Ok(s);
+            }
+        }
+        let mut name = s.path.as_os_str().to_os_string();
+        name.push(".hsm-tmp");
+        let mut f = match std::fs::File::create(&name) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Ok(s), // 파일만 고칠 수 있는 폴더
+            Err(e) => return Err(e),
+        };
+        s.tmp = Some(name.into());
+        f.write_all(&s.bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, fchown};
+            let _ = fchown(&f, None, Some(old.gid()));
+            f.set_permissions(old.permissions())?;
+        }
+        f.sync_all()?;
+        Ok(s)
     }
-    std::fs::write(path, encode(text))
+
+    fn place(mut self) -> std::io::Result<()> {
+        if let Some(tmp) = &self.tmp
+            && swap_in(tmp, &self.path).is_ok()
+        {
+            self.tmp = None;
+            return Ok(());
+        }
+        std::fs::write(&self.path, &self.bytes)
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if let Some(tmp) = &self.tmp {
+            let _ = std::fs::remove_file(tmp);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn swap_in(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    std::fs::rename(tmp, path)
+}
+
+/// 이름만 바꾸면 원래 파일의 접근 권한(ACL)을 잃음
+#[cfg(windows)]
+fn swap_in(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    let ok = unsafe { windows_sys::Win32::Storage::FileSystem::ReplaceFileW(wide(path).as_ptr(), wide(tmp).as_ptr(), std::ptr::null(), 0, std::ptr::null(), std::ptr::null()) };
+    if ok == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
 }
 
 fn writable(path: &str) -> bool {
@@ -345,6 +422,9 @@ fn which(name: &str, path: &str) -> Option<String> {
 
 pub(crate) fn binary() -> Result<String> {
     if let Some(chosen) = util::config().text("httpd") {
+        if !exists(chosen) {
+            crate::bail!("Apache 실행 파일이 없음: {chosen}. {} 의 httpd 를 고치거나 지움", join(&data(), "config.json"));
+        }
         return Ok(chosen.to_string());
     }
     let places: &[&str] = if WIN {
@@ -380,6 +460,14 @@ fn v_value(out: &str, key: &str) -> Option<String> {
 }
 
 pub(crate) fn conf_file() -> Result<String> {
+    let path = find_conf()?;
+    if !exists(&path) {
+        crate::bail!("Apache 설정 파일이 없음: {path}");
+    }
+    Ok(path)
+}
+
+fn find_conf() -> Result<String> {
     if let Some(chosen) = util::config().text("httpdConf") {
         return Ok(pyp(chosen));
     }
@@ -507,7 +595,15 @@ fn command(action: &str) -> Result<()> {
         drop_stale_pid()?;
     }
     let (code, out) = match brew()? {
-        Some(b) => run(&[&b, "services", action, "httpd"], 60.0),
+        Some(b) => {
+            let done = run(&[&b, "services", action, "httpd"], 60.0);
+            if action == "stop" && done.0 == 0 && running()? {
+                // apachectl 로 켠 것은 brew 가 모름
+                signal(action)?
+            } else {
+                done
+            }
+        }
         None => signal(action)?,
     };
     if code != 0 {
@@ -534,7 +630,11 @@ fn signal(action: &str) -> Result<(i32, String)> {
 #[cfg(windows)]
 fn signal(action: &str) -> Result<(i32, String)> {
     if let Some(name) = service()? {
-        return httpd(&["-k", action, "-n", &name]);
+        let (code, out) = httpd(&["-k", action, "-n", &name])?;
+        if code != 0 && needs_admin(&out) {
+            crate::bail!("Apache 가 윈도우 서비스({name})라 관리자 권한이 있어야 켜고 끄거나 다시 읽힘. 윈도우의 「서비스」 앱에서 {name} 을 다시 시작함");
+        }
+        return Ok((code, out));
     }
     if action == "start" {
         start_directly()?;
@@ -544,6 +644,12 @@ fn signal(action: &str) -> Result<(i32, String)> {
         crate::proc::set_event(&format!("ap{pid}_{event}"))?;
     }
     Ok((0, String::new()))
+}
+
+/// 서비스 관리자를 열 권한이 없어 httpd -k 가 실패했는지. 오류 글은 윈도우의 언어를 따르므로 번호로 봄
+#[cfg(any(windows, test))]
+fn needs_admin(out: &str) -> bool {
+    out.contains("(OS 5)") || out.contains("AH00369")
 }
 
 /// 이 Apache 를 가리키는 서비스의 이름. 꺼져 있는 서비스도 찾음
@@ -615,8 +721,26 @@ fn wait(up: bool) -> Result<bool> {
     Ok(true)
 }
 
+/// 설정에 문제가 있으면 what 을 앞에 붙여 알림
+fn check_conf(what: &str) -> Result<()> {
+    let (code, out) = httpd(&["-t"])?;
+    if code != 0 {
+        crate::bail!("{what}: {}", tail(out.trim_matches(py_space), 600));
+    }
+    Ok(())
+}
+
 /// 접속을 끊지 않고 설정을 다시 읽음. 꺼져 있으면 아무것도 하지 않음
 pub fn reload() -> Result<()> {
+    if running()? {
+        // 설정이 틀린 채 다시 읽으면 Apache 가 꺼져 다른 사이트까지 닫힘
+        check_conf("설정에 문제가 있어 Apache 를 다시 읽히지 않음")?;
+    }
+    reread()
+}
+
+/// 검사한 설정을 다시 읽음
+fn reread() -> Result<()> {
     if !running()? {
         return Ok(());
     }
@@ -632,6 +756,21 @@ pub fn reload() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// 보관한 파일의 원래 자리를 적은 파일
+const PLACES: &str = "원래 자리.txt";
+
+/// 보관할 이름. 다른 폴더의 같은 이름(대소문자만 다른 것도)이 있으면 뒤에 차례를 붙임
+fn backup_names<'a>(paths: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for p in paths {
+        let base = file_name(p);
+        let free = |n: &String| !out.iter().any(|o| o.to_lowercase() == n.to_lowercase());
+        let name = (1..).map(|k| if k == 1 { base.clone() } else { format!("{base}.{k}") }).find(free).unwrap();
+        out.push(name);
+    }
+    out
 }
 
 /// 파일을 바꾸고 검사한 뒤 다시 읽힘. 문제가 있으면 모두 되돌림. 부르는 쪽이 lock() 을 잡고 있어야 함
@@ -658,10 +797,14 @@ pub(crate) fn commit_locked(new: Vec<(String, String)>) -> Result<()> {
     }
     let backup = join(&here(), "backup");
     let keep = join(&backup, &backup_stamp());
-    for (p, _, old) in &changed {
-        if let Some(old) = old {
-            write(&join(&keep, &file_name(p)), old)?;
-        }
+    let olds: Vec<(&str, &str)> = changed.iter().filter_map(|(p, _, old)| Some((p.as_str(), old.as_deref()?))).collect();
+    let mut places = String::new();
+    for ((p, old), name) in olds.iter().zip(backup_names(olds.iter().map(|(p, _)| *p))) {
+        write(&join(&keep, &name), old)?;
+        places += &format!("{name}\t{p}\n");
+    }
+    if !places.is_empty() {
+        write(&join(&keep, PLACES), &places)?;
     }
     if let Ok(dir) = std::fs::read_dir(&backup) {
         let mut all: Vec<String> = dir.flatten().map(|e| pyp(&e.path().to_string_lossy())).collect();
@@ -672,26 +815,27 @@ pub(crate) fn commit_locked(new: Vec<(String, String)>) -> Result<()> {
     }
     let was = running()?;
     let restore = |changed: &[(String, String, Option<String>)]| -> Result<()> {
+        // 하나를 되돌리지 못해도 나머지는 되돌림
+        let mut failed = Ok(());
         for (p, _, old) in changed {
-            match old {
-                None => match std::fs::remove_file(p) {
-                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                    _ => {}
-                },
-                Some(t) => write(p, t)?,
+            let done = match old {
+                None => std::fs::remove_file(p).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
+                Some(t) if read(p).is_ok_and(|now| now == *t) => Ok(()),
+                Some(t) => write(p, t),
+            };
+            if let Err(e) = done {
+                failed = Err(HsmError(format!("{p} 를 되돌리지 못함({e}). 원래 내용은 {keep} 에 있음")));
             }
         }
-        Ok(())
+        failed
     };
     let attempt = || -> Result<()> {
-        for (p, text, _) in &changed {
-            write(p, text)?;
+        let ready = changed.iter().map(|(p, text, _)| Staged::new(p, text)).collect::<std::io::Result<Vec<_>>>()?;
+        for file in ready {
+            file.place()?;
         }
-        let (code, out) = httpd(&["-t"])?;
-        if code != 0 {
-            crate::bail!("Apache 가 새 설정을 받지 않아 되돌림: {}", tail(out.trim_matches(py_space), 600));
-        }
-        reload()
+        check_conf("Apache 가 새 설정을 받지 않아 되돌림")?;
+        reread()
     };
     if let Err(e) = attempt() {
         restore(&changed)?;
@@ -743,10 +887,16 @@ pub(crate) fn php_module() -> Result<Option<String>> {
 }
 
 fn env_value(v: &str) -> Result<String> {
-    if v.contains('"') || v.contains("${") || v.ends_with('\\') {
+    if v.contains('"') || v.contains("${") {
         crate::bail!("PHP 사이트의 환경 변수 값에는 \" 와 ${{ 를 쓸 수 없음");
     }
-    Ok(format!("\"{v}\""))
+    // Apache 는 따옴표 안의 \\ 를 \ 하나로 읽음
+    Ok(format!("\"{}\"", v.replace('\\', "\\\\")))
+}
+
+/// <Directory> 에 적을 경로. Apache 가 무늬로 읽는 글자를 그 글자만 뜻하게 함(윈도우에서는 \ 가 폴더 구분자라 [ ] 로 묶음)
+fn dir_pattern(path: &str) -> String {
+    path.replace('[', "[[]").replace('*', "[*]").replace('?', "[?]")
 }
 
 fn app_log(id: &str) -> String {
@@ -756,7 +906,8 @@ fn app_log(id: &str) -> String {
 fn sites_text(sites: &[Site]) -> Result<String> {
     let mut out = vec!["# Hossam Site Manager 가 다시 만드는 파일. 직접 고치면 지워짐".to_string()];
     for s in sites {
-        let root = quote(&slash(&normpath(&Path::new(&s.dir).join(s.root.as_deref().filter(|r| !r.is_empty()).unwrap_or(".")).to_string_lossy())))?;
+        let root = slash(&normpath(&Path::new(&s.dir).join(s.root.as_deref().filter(|r| !r.is_empty()).unwrap_or(".")).to_string_lossy()));
+        let (root, pattern) = (quote(&root)?, quote(&dir_pattern(&root))?);
         let Some(port) = s.inner_port else { crate::bail!("PHP 사이트 {} 의 innerPort 가 없음", s.id) };
         let log = app_log(&s.id);
         std::fs::create_dir_all(parent(&log))?;
@@ -770,7 +921,7 @@ Listen 127.0.0.1:{port}
     DocumentRoot {root}
     DirectoryIndex index.php index.html
     ErrorLog {log}
-    <Directory {root}>
+    <Directory {pattern}>
         Options FollowSymLinks
         AllowOverride All
         Require all granted
@@ -816,16 +967,27 @@ pub fn apply_sites(sites: &[Site]) -> Result<()> {
     if !sites.is_empty() && php_module()?.is_none() {
         crate::bail!("Apache 에 PHP 가 연결되어 있지 않음. 「Apache · PHP 설정」의 「PHP 설정」에서 연결함");
     }
-    for s in sites {
-        let log = app_log(&s.id);
-        if std::fs::metadata(&log).is_ok_and(|m| m.len() > 5 * 1024 * 1024) {
-            std::fs::rename(&log, join(&parent(&log), "app.log.1"))?;
-        }
-    }
     let _g = lock();
     let mut new = main_with_include()?;
     new.push((conf, text));
     commit_locked(new)
+}
+
+/// 5MB 를 넘은 PHP 사이트의 로그를 app.log.1 로 넘기고, Apache 가 새 파일에 쓰게 함. manager 가 가끔 부름
+pub fn rotate_logs(sites: &[Site]) -> Result<()> {
+    let big: Vec<String> = sites.iter().map(|s| app_log(&s.id)).filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() > 5 * 1024 * 1024)).collect();
+    if big.is_empty() {
+        return Ok(());
+    }
+    let _g = lock();
+    let up = running().unwrap_or(false);
+    if up {
+        check_conf("설정에 문제가 있어 Apache 를 다시 읽히지 않음")?;
+    }
+    for log in &big {
+        std::fs::rename(log, format!("{log}.1"))?;
+    }
+    if up { reread() } else { Ok(()) }
 }
 
 /// 숨김 규칙이 없던 판에서 만든 가상 호스트에 규칙을 한 번 넣음. 사용자의 설정 파일에 있는 가상 호스트는 두고, manager 가 켜질 때 부름
@@ -887,8 +1049,19 @@ fn bare_name(s: &str) -> String {
     strip_port(s)
 }
 
+/// <VirtualHost> 의 첫 주소의 포트. 목록에 보이는 것
 fn port_of(args: &str) -> u64 {
-    words(args).first().and_then(|w| trailing_port(w)).unwrap_or(80)
+    words(args).first().map_or(80, |w| address_port(w))
+}
+
+fn address_port(address: &str) -> u64 {
+    trailing_port(address).unwrap_or(80)
+}
+
+/// 첫 주소와 포트가 같은 주소의 포트만 바꾸고, 다른 포트의 주소는 그대로 둠
+fn with_port(args: &str, port: u64) -> String {
+    let old = port_of(args);
+    words(args).iter().map(|w| if address_port(w) == old { format!("{}:{port}", strip_port(w)) } else { w.clone() }).collect::<Vec<_>>().join(" ")
 }
 
 /// 도메인 이름 검사(_HOST)
@@ -904,7 +1077,8 @@ pub(crate) fn host_ok(h: &str) -> bool {
 /// 문서 폴더의 <Directory> 구역
 fn docdir(c: &Conf, scope: Option<usize>, root: Option<&str>) -> Option<usize> {
     let root = root.filter(|r| !r.is_empty())?;
-    c.find("Directory", scope).into_iter().find(|&n| words(&c.items[n].args).first().map(String::as_str) == Some(root))
+    let pattern = dir_pattern(root);
+    c.find("Directory", scope).into_iter().find(|&n| words(&c.items[n].args).first().is_some_and(|w| *w == root || *w == pattern))
 }
 
 fn access(c: &Conf, scope: Option<usize>, root: Option<&str>) -> (bool, bool) {
@@ -927,9 +1101,10 @@ fn differs(v: &Value, now: bool) -> bool {
 }
 
 fn set_access(c: &mut Conf, scope: Option<usize>, old: Option<&str>, root: &str, htaccess: Option<&Value>, indexes: Option<&Value>) -> Result<()> {
+    let pattern = dir_pattern(root);
     let mut d = docdir(c, scope, old).or_else(|| docdir(c, scope, Some(root)));
     if d.is_none() {
-        let text = format!("<Directory {}>\n    Options FollowSymLinks\n    AllowOverride None\n    Require all granted\n</Directory>", quote(root)?);
+        let text = format!("<Directory {}>\n    Options FollowSymLinks\n    AllowOverride None\n    Require all granted\n</Directory>", quote(&pattern)?);
         match scope {
             None => c.append(&text),
             Some(s) => c.insert(s, &text.split('\n').map(|l| format!("    {l}")).collect::<Vec<_>>().join("\n"))?,
@@ -937,8 +1112,8 @@ fn set_access(c: &mut Conf, scope: Option<usize>, old: Option<&str>, root: &str,
         d = docdir(c, scope, Some(root));
     }
     let Some(d) = d else { crate::bail!("문서 폴더 구역을 만들지 못함") };
-    if words(&c.items[d].args).first().map(String::as_str) != Some(root) {
-        c.rename(d, &quote(root)?);
+    if words(&c.items[d].args).first() != Some(&pattern) {
+        c.rename(d, &quote(&pattern)?);
     }
     if let Some(h) = htaccess.filter(|h| differs(h, access(c, scope, Some(root)).0)) {
         c.set("AllowOverride", Some(if truthy(h) { "All" } else { "None" }), Some(d))?;
@@ -1085,7 +1260,7 @@ fn listens<'a>(confs: impl Iterator<Item = &'a Conf>) -> BTreeSet<u64> {
 }
 
 fn vhost_ports(c: &Conf) -> BTreeSet<u64> {
-    c.find("VirtualHost", None).into_iter().map(|n| port_of(&c.items[n].args)).collect()
+    c.find("VirtualHost", None).into_iter().flat_map(|n| words(&c.items[n].args)).map(|w| address_port(&w)).collect()
 }
 
 fn listen_number(c: &Conf, n: usize) -> Result<u64> {
@@ -1270,8 +1445,8 @@ fn op_vhost(args: &Map<String, Value>) -> Result<Value> {
         let (ci, n) = locate(&texts, id)?;
         let c = &mut texts[ci].1;
         if port_of(&c.items[n].args) != port {
-            let first = words(&c.items[n].args).first().cloned().unwrap_or_default();
-            c.rename(n, &format!("{}:{port}", strip_port(&first)));
+            let args = with_port(&c.items[n].args, port);
+            c.rename(n, &args);
         }
         let old = c.first("DocumentRoot", Some(n));
         (ci, n, old)
@@ -1476,16 +1651,10 @@ fn op_apache_control(args: &Map<String, Value>) -> Result<Value> {
             }
         }
     } else if action == "restart" && running()? {
-        let (code, out) = httpd(&["-t"])?;
-        if code != 0 {
-            crate::bail!("설정에 문제가 있어 다시 시작하지 않음: {}", tail(out.trim_matches(py_space), 600));
-        }
-        reload()?;
+        check_conf("설정에 문제가 있어 다시 시작하지 않음")?;
+        reread()?;
     } else if !running()? {
-        let (code, out) = httpd(&["-t"])?;
-        if code != 0 {
-            crate::bail!("설정에 문제가 있어 시작하지 않음: {}", tail(out.trim_matches(py_space), 600));
-        }
+        check_conf("설정에 문제가 있어 시작하지 않음")?;
         command("start")?;
         if !wait(true)? {
             crate::bail!("Apache 가 10초 안에 켜지지 않음. 포트를 다른 프로그램이 쓰는지 확인");
@@ -1615,6 +1784,94 @@ mod tests {
         assert_eq!(bare_name("https://a.test:8443"), "a.test");
         assert!(listen_ok("80") && listen_ok("127.0.0.1:8080") && listen_ok("[::1]:80") && !listen_ok("abc") && !listen_ok("123456"));
         assert!(server_name_ok("localhost:80") && !server_name_ok("a b") && !server_name_ok("a:"));
+    }
+
+    /// S18
+    #[test]
+    fn port_change_keeps_other_addresses() {
+        assert_eq!(with_port("127.0.0.1:8611 127.0.0.1:8617", 8620), "127.0.0.1:8620 127.0.0.1:8617");
+        assert_eq!(with_port("*:80 [::1]:80", 8080), "*:8080 [::1]:8080");
+        assert_eq!(with_port("*", 81), "*:81");
+        let c = Conf::new("<VirtualHost 127.0.0.1:8611 127.0.0.1:8617>\n</VirtualHost>\n");
+        assert_eq!(vhost_ports(&c), [8611, 8617].into());
+    }
+
+    /// S19
+    #[test]
+    fn same_named_files_are_all_kept() {
+        assert_eq!(backup_names(["/a/default.conf", "/b/Default.conf", "/b/x.conf"].into_iter()), ["default.conf", "Default.conf.2", "x.conf"]);
+    }
+
+    /// 손으로 적은 문서 폴더 구역을 못 알아봐 둘로 만들지 않고, 무늬로 읽히던 이름만 고침(S16)
+    #[test]
+    fn folder_with_brackets_gets_one_section() {
+        let mut c = Conf::new("<VirtualHost *:80>\n    <Directory \"/x/[01] a\">\n        # 손으로 적음\n        Require all granted\n    </Directory>\n</VirtualHost>\n");
+        for _ in 0..2 {
+            set_access(&mut c, Some(0), Some("/x/[01] a"), "/x/[01] a", Some(&json!(true)), None).unwrap();
+        }
+        let text = c.text();
+        assert!(text.matches("<Directory").count() == 1 && text.contains("<Directory \"/x/[[]01] a\">") && text.contains("# 손으로 적음") && text.contains("AllowOverride All"), "{text}");
+    }
+
+    /// 링크, 권한을 지키고 임시 파일을 남기지 않음
+    #[cfg(unix)]
+    #[test]
+    fn write_keeps_link_and_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("hsm-write-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        let (real, link) = (dir.join("real/a.conf"), dir.join("a.conf"));
+        std::fs::write(&real, "old").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+        std::os::unix::fs::symlink("real/a.conf", &link).unwrap();
+        write(&link.to_string_lossy(), "new").unwrap();
+        assert!(link.is_symlink());
+        assert_eq!((std::fs::read_to_string(&real).unwrap().as_str(), std::fs::metadata(&real).unwrap().permissions().mode() & 0o777), ("new", 0o640));
+        // 파일만 고칠 수 있는 폴더
+        std::fs::set_permissions(dir.join("real"), std::fs::Permissions::from_mode(0o555)).unwrap();
+        write(&link.to_string_lossy(), "again").unwrap();
+        std::fs::set_permissions(dir.join("real"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "again");
+        assert_eq!(std::fs::read_dir(dir.join("real")).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// 가득 찬 디스크에 저장하면 실패하되 원본은 그대로임(Q2)
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn full_disk_keeps_the_original() {
+        let dir = std::env::temp_dir().join(format!("hsm-full-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (image, disk) = (dir.join("d.dmg").to_string_lossy().into_owned(), dir.join("disk").to_string_lossy().into_owned());
+        let hdiutil = |args: &[&str]| {
+            let (code, out) = run(&[&["/usr/bin/hdiutil"], args].concat(), 60.0);
+            assert_eq!(code, 0, "{out}");
+        };
+        hdiutil(&["create", "-size", "4m", "-fs", "HFS+", "-volname", "hsm-full", &image]);
+        hdiutil(&["attach", "-nobrowse", "-mountpoint", &disk, &image]);
+        let conf = join(&disk, "httpd.conf");
+        let old = "# 원본\n".repeat(1000);
+        std::fs::write(&conf, &old).unwrap();
+        let mut chunk = 1 << 20;
+        let mut fill = std::fs::File::create(join(&disk, "fill")).unwrap();
+        while chunk > 0 {
+            if std::io::Write::write_all(&mut fill, &vec![0; chunk]).is_err() {
+                chunk /= 2;
+            }
+        }
+        drop(fill);
+        let failed = write(&conf, &(old.clone() + "# 새 줄\n"));
+        let now = std::fs::read_to_string(&conf).unwrap();
+        hdiutil(&["detach", "-force", &disk]);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(failed.is_err() && now == old, "{failed:?} {}", now.len());
+    }
+
+    /// Q11
+    #[test]
+    fn service_without_rights_is_recognized() {
+        assert!(needs_admin("(OS 5)액세스가 거부되었습니다.  : AH00369: Failed to open the Windows service manager, perhaps you forgot to log in as Adminstrator?"));
+        assert!(!needs_admin("(OS 1062)서비스가 시작되지 않았습니다."));
     }
 
     #[test]

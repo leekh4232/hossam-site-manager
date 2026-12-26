@@ -16,7 +16,7 @@ use crate::sites::normpath;
 use crate::tls::{self, hash, load_cert, parse_cert};
 use crate::util::{self, HsmError, Result, WIN, paths};
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 struct Entry {
     cert: String,
     key: String,
@@ -32,7 +32,7 @@ impl Entry {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Default, PartialEq)]
 struct Store {
     cas: Vec<Entry>,
     certs: Vec<Entry>,
@@ -42,12 +42,15 @@ struct Store {
 static LOCK: Mutex<()> = Mutex::new(());
 
 fn read() -> Result<Store> {
-    let v = util::read_json(&paths::certs(), json!({"cas": [], "certs": []}));
-    v.and_then(|v| Ok(serde_json::from_value(v)?)).map_err(|e| HsmError(format!("{} 를 읽지 못함: {e}", paths::certs().display())))
+    let count = |s: &Store| format!("CA 와 인증서 {}개", s.cas.len() + s.certs.len());
+    util::load_kept(&paths::certs(), "인증서 목록", "인증서 파일과 HTTPS 사이트는 그대로 있으니 CA 를 다시 가져오거나 남겨 둔 원본을 고쳐 씀", count).map_err(|e| HsmError(format!("{} 를 읽지 못함: {e}", paths::certs().display())))
 }
 
 fn write(store: &Store) -> Result<()> {
-    util::write_json(&paths::certs(), &serde_json::to_value(store)?)
+    let value = serde_json::to_value(store)?;
+    util::write_json(&paths::certs(), &value)?;
+    util::keep_backup(&paths::certs(), &value);
+    Ok(())
 }
 
 /// 1970년부터 초 → 2027-03-28

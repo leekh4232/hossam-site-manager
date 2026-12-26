@@ -81,6 +81,9 @@ pub fn serve() -> util::Result<()> {
     let port = util::config().port;
     let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| HsmError(format!("포트 {port} 를 열지 못함: {e}")))?;
     let token = token()?;
+    if let Some(why) = util::config_problem() {
+        util::notify(&why);
+    }
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             no_inherit(&stream);

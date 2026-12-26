@@ -93,8 +93,6 @@ pub mod paths {
 
     pub fn config() -> PathBuf { data().join("config.json") }
     pub fn sites() -> PathBuf { data().join("sites.json") }
-    /// 마지막으로 잘 읽거나 저장한 sites.json 의 사본
-    pub fn sites_backup() -> PathBuf { data().join("sites.json.bak") }
     /// 창과 명령줄이 사용자에게 알릴 글. 창이 보여 주면 지움
     pub fn notice() -> PathBuf { data().join("notice.txt") }
     pub fn certs() -> PathBuf { data().join("certs.json") }
@@ -133,12 +131,39 @@ impl Config {
 
 /// 부를 때마다 파일을 다시 읽음(Python 과 같음. 관리자가 떠 있는 동안 고쳐도 반영됨)
 pub fn config() -> Config {
-    let raw = match read_json(&paths::config(), Value::Object(Map::new())) {
-        Ok(Value::Object(m)) => m,
-        _ => Map::new(),
+    read_config().0
+}
+
+/// config.json 에서 쓰지 못해 기본값을 쓰는 것이 있으면 그 까닭
+pub fn config_problem() -> Option<String> {
+    read_config().1.map(|why| format!("설정 파일을 그대로 쓰지 못해 기본값으로 켬: {why}\n{}", paths::config().display()))
+}
+
+fn read_config() -> (Config, Option<String>) {
+    match std::fs::read(paths::config()) {
+        Ok(bytes) => parse_config(&bytes),
+        Err(e) => (Config { port: DEFAULT_PORT, raw: Map::new() }, (e.kind() != std::io::ErrorKind::NotFound).then(|| e.to_string())),
+    }
+}
+
+fn parse_config(bytes: &[u8]) -> (Config, Option<String>) {
+    // 윈도우 메모장은 맨 앞에 BOM 을 붙이기도 함
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let (raw, mut why) = match serde_json::from_slice(bytes) {
+        Ok(Value::Object(m)) => (m, None),
+        Ok(_) => (Map::new(), Some("{ 로 시작해 } 로 끝나야 함".to_string())),
+        Err(e) => (Map::new(), Some(format!("{}번째 줄 {}번째 글자가 JSON 형식에 맞지 않음. 윈도우 경로의 \\ 는 \\\\ 나 / 로 적음({e})", e.line(), e.column()))),
     };
-    let port = raw.get("port").and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok()).unwrap_or(DEFAULT_PORT);
-    Config { port, raw }
+    // 윈도우는 다음 번호도 Caddy 의 관리 주소로 씀
+    let max = if WIN { u16::MAX - 1 } else { u16::MAX };
+    let port = match raw.get("port").filter(|v| !v.is_null()) {
+        None => DEFAULT_PORT,
+        Some(v) => v.as_u64().and_then(|p| u16::try_from(p).ok()).filter(|p| (1..=max).contains(p)).unwrap_or_else(|| {
+            why = Some(format!("port 는 1~{max} 의 숫자여야 함(지금 {v}). {DEFAULT_PORT} 를 씀"));
+            DEFAULT_PORT
+        }),
+    };
+    (Config { port, raw }, why)
 }
 
 pub fn read_json(path: &Path, fallback: Value) -> Result<Value> {
@@ -149,8 +174,30 @@ pub fn read_json(path: &Path, fallback: Value) -> Result<Value> {
     }
 }
 
+/// 다 써 둔 임시 파일. place 하기 전까지 원래 파일은 그대로임
+pub struct Staged {
+    tmp: PathBuf,
+    path: PathBuf,
+}
+
+impl Staged {
+    pub fn place(self) -> Result<()> {
+        Ok(std::fs::rename(&self.tmp, &self.path)?)
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.tmp); // 이름을 바꾼 뒤에는 없음
+    }
+}
+
 /// 임시 파일에 쓴 뒤 이름을 바꿔, 쓰다 죽어도 반쯤 쓴 파일이 남지 않게 함. 현재 사용자만 읽음
 pub fn write_private(path: &Path, text: &str) -> Result<()> {
+    stage_private(path, text)?.place()
+}
+
+fn stage_private(path: &Path, text: &str) -> Result<Staged> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -165,11 +212,10 @@ pub fn write_private(path: &Path, text: &str) -> Result<()> {
         opts.mode(0o600);
     }
     let mut f = opts.open(&tmp)?;
+    let staged = Staged { tmp, path: path.into() };
     f.write_all(text.as_bytes())?;
     f.sync_all()?; // 이름을 바꾼 직후 전원이 끊겨도 빈 파일이 남지 않게 함
-    drop(f);
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    Ok(staged)
 }
 
 /// 읽지 못하는 파일의 이름을 바꿔 남겨 둠. 바꾼 이름을 돌려줌
@@ -181,10 +227,72 @@ pub fn set_aside(path: &Path) -> std::io::Result<String> {
     Ok(kept)
 }
 
-/// 창과 명령줄이 알릴 글을 남김. 관리자를 다시 켜도 창이 보여 줄 때까지 남음
+/// 마지막으로 잘 읽거나 저장한 내용의 사본. sites.json → sites.json.bak
+fn backup_of(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".bak");
+    name.into()
+}
+
+/// 사본을 남기지 못해도 하던 일에는 문제가 없어 기록만 함
+pub fn keep_backup(path: &Path, value: &Value) {
+    if let Err(e) = write_json(&backup_of(path), value) {
+        eprintln!("{} 의 사본을 남기지 못함: {e}", path.display());
+    }
+}
+
+/// 사용자의 자료를 읽음. 깨졌으면 원본의 이름을 바꿔 남기고, 마지막으로 잘 읽힌 사본에서 되살려 알림.
+/// label: 알림에 쓸 이름, lost: 사본도 없을 때 할 일, count: 되살린 것의 수
+pub fn load_kept<T>(path: &Path, label: &str, lost: &str, count: impl Fn(&T) -> String) -> Result<T>
+where
+    T: Default + PartialEq + serde::Serialize + serde::de::DeserializeOwned,
+{
+    use std::io::ErrorKind::NotFound;
+    // 둘이 함께 되살리지 않게 함
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    // 바깥 Err 는 읽지 못함(권한 등), 안쪽 None 은 깨짐
+    let read = |p: &Path| std::fs::read(p).map(|b| serde_json::from_slice::<T>(&b).ok());
+    let backup = read(&backup_of(path));
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    let what = match read(path) {
+        Ok(Some(value)) => {
+            if !matches!(&backup, Ok(Some(b)) if *b == value) {
+                keep_backup(path, &serde_json::to_value(&value)?);
+            }
+            return Ok(value);
+        }
+        Ok(None) => format!("{label}({file})이 깨져 있어 원본을 {} 로 남겨 둠.", set_aside(path)?),
+        Err(e) if e.kind() == NotFound => {
+            // 처음 켰거나 적어 둔 것이 없었음
+            if matches!(&backup, Ok(Some(b)) if *b == T::default()) || matches!(&backup, Err(e) if e.kind() == NotFound) {
+                return Ok(T::default());
+            }
+            format!("{label}({file})이 없어짐.")
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let (value, then) = match backup {
+        Ok(Some(value)) => {
+            write_json(path, &serde_json::to_value(&value)?)?;
+            let n = count(&value);
+            (value, format!("마지막으로 잘 읽힌 사본에서 {n}를 되살림. 최근에 바꾼 것이 빠졌는지 확인"))
+        }
+        _ => (T::default(), format!("되살릴 사본이 없어 빈 목록으로 시작함. {lost}")),
+    };
+    notify(&format!("{what} {then}\n데이터 폴더: {}", data().display()));
+    Ok(value)
+}
+
+/// 창과 명령줄이 알릴 글을 더함. 관리자를 다시 켜도 창이 보여 줄 때까지 남음
 pub fn notify(text: &str) {
     eprintln!("{text}");
-    if let Err(e) = write_private(&paths::notice(), text) {
+    let all = match notice() {
+        Some(old) if old.contains(text) => return,
+        Some(old) => format!("{old}\n\n{text}"),
+        None => text.to_string(),
+    };
+    if let Err(e) = write_private(&paths::notice(), &all) {
         eprintln!("알릴 글을 남기지 못함: {e}");
     }
 }
@@ -195,7 +303,11 @@ pub fn notice() -> Option<String> {
 
 /// Python 의 json.dumps(value, ensure_ascii=False, indent=2) + "\n" 과 같은 꼴
 pub fn write_json(path: &Path, value: &Value) -> Result<()> {
-    write_private(path, &(serde_json::to_string_pretty(value)? + "\n"))
+    stage_json(path, value)?.place()
+}
+
+pub fn stage_json(path: &Path, value: &Value) -> Result<Staged> {
+    stage_private(path, &(serde_json::to_string_pretty(value)? + "\n"))
 }
 
 /// 64자리 소문자 16진수 SHA-256
@@ -399,7 +511,15 @@ pub fn is_port_free(port: u16) -> bool {
 #[cfg(unix)]
 fn can_listen(host: &str, port: u16) -> bool {
     // std 의 TcpListener 는 유닉스에서 SO_REUSEADDR 를 켬(Python 판과 같음)
-    std::net::TcpListener::bind((host, port)).is_ok()
+    match std::net::TcpListener::bind((host, port)) {
+        Ok(_) => true,
+        // 맥은 1024 아래를 0.0.0.0 으로만 열어 줌. 127.0.0.1 은 접속해 보아 쓰는 프로그램이 있는지 가림
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+            std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err()
+        }
+        Err(_) => false,
+    }
 }
 
 /// Windows 는 SO_EXCLUSIVEADDRUSE 를 켜야 남이 연 포트를 겹쳐 열지 못함.
@@ -569,6 +689,36 @@ mod tests {
         // datetime.fromtimestamp(1765880000.1239, timezone.utc).isoformat(timespec="milliseconds")
         assert_eq!(utc_iso(1765880000.1239), "2025-12-16T10:13:20.123+00:00");
         assert_eq!(utc_iso(951782400.0), "2000-02-29T00:00:00.000+00:00");
+    }
+
+    /// 맥은 1024 아래의 127.0.0.1 을 권한 문제로 거절함. 쓰는 프로그램이 있다는 뜻이 아님(S17)
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn low_port_is_free_when_nobody_listens() {
+        let nobody = (600..1024u16).find(|p| std::net::TcpStream::connect(("127.0.0.1", *p)).is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused));
+        assert!(is_port_free(nobody.unwrap()));
+        let used = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        assert!(!is_port_free(used.local_addr().unwrap().port()));
+    }
+
+    /// 깨진 설정은 까닭을 알리고 기본값을 씀. BOM 은 문제가 아님(S24 P7)
+    #[test]
+    fn config_problems_are_told() {
+        let parse = |t: &str| {
+            let (c, why) = parse_config(t.as_bytes());
+            (c.port, why.unwrap_or_default())
+        };
+        assert_eq!(parse("{\"port\": 4600}"), (4600, String::new()));
+        assert_eq!(parse("\u{feff}{\"port\": 4600}"), (4600, String::new()));
+        assert_eq!(parse("{}"), (DEFAULT_PORT, String::new()));
+        let (port, why) = parse("{\n  \"port\": 4600,\n  \"httpd\": \"C:\\Apache24\\httpd.exe\"\n}");
+        assert!(port == DEFAULT_PORT && why.contains("3번째 줄") && why.contains("\\\\"), "{why}");
+        assert!(parse("").1.contains("JSON") && !parse("[1]").1.is_empty());
+        for bad in ["0", "65536", "-1", "\"4600\""] {
+            let (port, why) = parse(&format!("{{\"port\": {bad}}}"));
+            assert!(port == DEFAULT_PORT && why.contains(bad), "{why}");
+        }
+        assert_eq!(parse("{\"port\": 65535}").1.is_empty(), !WIN);
     }
 
     #[test]

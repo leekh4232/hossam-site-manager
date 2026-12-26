@@ -23,12 +23,21 @@ QJsonObject readJson(const QString &path) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly))
         return {};
-    return QJsonDocument::fromJson(f.readAll()).object();
+    QByteArray text = f.readAll();
+    if (text.startsWith("\xEF\xBB\xBF"))  // 윈도우 메모장이 붙이기도 함
+        text.remove(0, 3);
+    return QJsonDocument::fromJson(text).object();
 }
 
+// 관리자(util.rs 의 parse_config)와 같은 번호를 골라야 함
 int port() {
-    QJsonValue v = readJson(Backend::dataDir() + "/config.json").value("port");
-    return v.isDouble() ? v.toInt() : 4480;
+#ifdef Q_OS_WIN
+    const double max = 65534;
+#else
+    const double max = 65535;
+#endif
+    double p = readJson(Backend::dataDir() + "/config.json").value("port").toDouble();
+    return p >= 1 && p <= max && p == int(p) ? int(p) : 4480;
 }
 
 QString firstLine(const QString &text) {

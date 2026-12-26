@@ -159,6 +159,12 @@ fn run(args: &[String]) -> Result<i32> {
 
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // run(관리자)은 창에도 알림
+    if args.first().is_none_or(|a| a != "run")
+        && let Some(why) = crate::util::config_problem()
+    {
+        eprintln!("{why}");
+    }
     match run(&args) {
         Ok(code) => code,
         Err(HsmError(e)) => {

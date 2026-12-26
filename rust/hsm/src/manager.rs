@@ -89,8 +89,9 @@ fn find(id: &str) -> Result<Site> {
     sites().into_iter().find(|s| s.id == id).ok_or_else(|| HsmError(format!("그런 사이트가 없음: {id}")))
 }
 
-fn free_port(ports: std::ops::Range<u16>, sites: &[Site]) -> Result<u16> {
-    let used: HashSet<u16> = sites.iter().flat_map(Site::ports).collect();
+/// taken: 지금 만드는 사이트가 이미 쓰기로 한 포트
+fn free_port(ports: std::ops::Range<u16>, sites: &[Site], taken: &[u16]) -> Result<u16> {
+    let used: HashSet<u16> = sites.iter().flat_map(Site::ports).chain(taken.iter().copied()).collect();
     let (start, end) = (ports.start, ports.end - 1);
     ports.into_iter().find(|p| !used.contains(p) && util::is_port_free(*p)).ok_or_else(|| HsmError(format!("{start}~{end} 에 빈 포트가 없음")))
 }
@@ -117,7 +118,7 @@ fn port_problem(s: &Site, sites: &[Site]) -> Option<String> {
 /// 검사를 통과하면 Site 로 바꿔 돌려줌
 fn check_new(mut m: Map<String, Value>) -> Result<Site> {
     let all = sites();
-    fill_ca_port(&mut m, &all)?;
+    fill_ports(&mut m, &all)?;
     check_site(&m)?;
     let s = Site::from_map(m)?;
     if let Some(why) = port_problem(&s, &all) {
@@ -149,6 +150,7 @@ fn apply(sites: &[Site], strict: bool) -> Result<()> {
         if strict {
             return Err(e);
         }
+        eprintln!("Apache 에 PHP 사이트를 맞추지 못함: {e}");
     }
     if M.caddy_ready.load(Ordering::SeqCst) {
         caddy::apply(&good)?;
@@ -158,63 +160,26 @@ fn apply(sites: &[Site], strict: bool) -> Result<()> {
     Ok(())
 }
 
-/// 새 목록을 적용하고 저장함. 적용이 실패하면 저장하지 않아 이전 상태가 그대로 남음
-fn commit(new: Vec<Site>) -> Result<()> {
-    apply(&new, true)?;
+/// 새 목록을 적용하고 저장함. 저장할 수 있는지 먼저 확인하고, 어느 쪽이든 실패하면 이전 상태로 되돌림. strict 는 apply 와 같음
+fn commit(new: Vec<Site>, strict: bool) -> Result<()> {
     let list = Value::Array(new.iter().map(|s| Value::Object(s.to_map())).collect());
-    util::write_json(&paths::sites(), &list)?;
-    keep_backup(&list);
+    let file = util::stage_json(&paths::sites(), &list)?;
+    if let Err(e) = apply(&new, strict).and_then(|_| file.place()) {
+        let _ = apply(&sites(), false);
+        return Err(e);
+    }
+    util::keep_backup(&paths::sites(), &list);
     *M.sites.lock().unwrap() = new;
     Ok(())
 }
 
-/// 사본을 남기지 못해도 사이트를 다루는 데는 문제가 없어 기록만 함
-fn keep_backup(list: &Value) {
-    if let Err(e) = util::write_json(&paths::sites_backup(), list) {
-        eprintln!("사이트 목록의 사본을 남기지 못함: {e}");
-    }
-}
-
-/// 파일의 사이트 목록. 바깥 Err 는 읽지 못함(권한 등), 안쪽 None 은 깨짐
-fn read_sites(path: &Path) -> std::io::Result<Option<Vec<Site>>> {
-    std::fs::read(path).map(|b| serde_json::from_slice(&b).ok())
-}
-
-/// sites.json 을 읽음. 깨졌으면 원본의 이름을 바꿔 남기고, 마지막으로 잘 읽힌 사본에서 되살려 알림
 fn load_sites() -> Result<Vec<Site>> {
-    let path = paths::sites();
-    let backup = read_sites(&paths::sites_backup());
-    let what = match read_sites(&path) {
-        Ok(Some(list)) => {
-            if !matches!(&backup, Ok(Some(b)) if *b == list) {
-                keep_backup(&serde_json::to_value(&list)?);
-            }
-            return Ok(list);
-        }
-        Ok(None) => format!("사이트 목록(sites.json)이 깨져 있어 원본을 {} 로 남겨 둠.", util::set_aside(&path)?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            // 처음 켰거나 등록한 사이트가 없었음
-            if matches!(&backup, Ok(Some(b)) if b.is_empty()) || matches!(&backup, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
-                return Ok(Vec::new());
-            }
-            "사이트 목록(sites.json)이 없어짐.".to_string()
-        }
-        Err(e) => return Err(e.into()),
-    };
-    let (list, then) = match backup {
-        Ok(Some(list)) => {
-            util::write_json(&path, &serde_json::to_value(&list)?)?;
-            let n = list.len();
-            (list, format!("마지막으로 잘 읽힌 사본에서 사이트 {n}개를 되살림. 최근에 바꾼 것이 빠졌는지 확인"))
-        }
-        _ => (Vec::new(), "되살릴 사본이 없어 빈 목록으로 시작함. 사이트 폴더는 그대로 있으니 다시 추가하거나 남겨 둔 원본을 고쳐 씀".to_string()),
-    };
-    util::notify(&format!("{what} {then}\n데이터 폴더: {}", util::data().display()));
-    Ok(list)
+    util::load_kept(&paths::sites(), "사이트 목록", "사이트 폴더는 그대로 있으니 다시 추가하거나 남겨 둔 원본을 고쳐 씀", |list: &Vec<Site>| format!("사이트 {}개", list.len()))
 }
 
+/// Apache 의 문제는 PHP 사이트를 켤 때만 막음
 fn replace(s: &Site) -> Result<()> {
-    commit(sites().into_iter().map(|x| if x.id == s.id { s.clone() } else { x }).collect())
+    commit(sites().into_iter().map(|x| if x.id == s.id { s.clone() } else { x }).collect(), s.kind == Kind::Php && !s.stopped)
 }
 
 /// 앱이 응답하면 준비된 것으로 봄. /healthz 가 없는 앱(404)도 받고 5xx 만 준비 전으로 봄
@@ -471,15 +436,12 @@ fn op_add(id: &Value, kind: &Value, dir: &Value, rest: &Map<String, Value>) -> R
     args.extend(rest.clone());
     let mut m = patched(&base, &args)?;
     if m.get("port").is_none_or(Value::is_null) {
-        m.insert("port".into(), json!(free_port(AUTO_PORTS, &all)?));
-    }
-    if kind != "static" {
-        m.insert("innerPort".into(), json!(free_port(INNER_PORTS, &all)?));
+        m.insert("port".into(), json!(free_port(AUTO_PORTS, &all, &[port_in(m.get("ca"))])?));
     }
     let s = check_new(m)?;
     let mut new = all;
     new.push(s.clone());
-    commit(new)?;
+    commit(new, s.kind == Kind::Php)?;
     start_app(&s);
     Ok(view(&s))
 }
@@ -488,7 +450,7 @@ fn op_update(id: &str, changes: &Map<String, Value>) -> Result<Value> {
     let old = find(id)?;
     let s = check_new(patched(&old.to_map(), changes)?)?;
     replace(&s)?;
-    let changed = old.dir != s.dir || old.entry != s.entry || old.data_dir != s.data_dir || old.vars != s.vars;
+    let changed = old.dir != s.dir || old.entry != s.entry || old.data_dir != s.data_dir || old.vars != s.vars || old.inner_port != s.inner_port;
     if s.has_app() && !s.stopped && changed {
         stop_app(id);
         start_app(&s);
@@ -496,14 +458,21 @@ fn op_update(id: &str, changes: &Map<String, Value>) -> Result<Value> {
     Ok(view(&s))
 }
 
-/// CA 내려받기 포트를 비워 두면(null) 빈 포트를 고름
-fn fill_ca_port(m: &mut Map<String, Value>, sites: &[Site]) -> Result<()> {
+/// {"port": 숫자} 의 포트. 없거나 틀리면 0
+fn port_in(v: Option<&Value>) -> u16 {
+    v.and_then(|v| v.get("port")).and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok()).unwrap_or(0)
+}
+
+/// CA 내려받기 포트를 비워 두면(null) 빈 포트를 고름. 앱의 안쪽 포트가 없거나 바깥 포트와 겹치면 새로 고름
+fn fill_ports(m: &mut Map<String, Value>, sites: &[Site]) -> Result<()> {
+    let port = m.get("port").and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok()).unwrap_or(0);
     if m.get("ca").and_then(|c| c.get("port")).is_some_and(Value::is_null) {
-        let mut port = free_port(AUTO_PORTS, sites)?;
-        if m.get("port") == Some(&json!(port)) {
-            port = free_port(port + 1..AUTO_PORTS.end, sites)?;
-        }
-        m["ca"]["port"] = json!(port);
+        m["ca"]["port"] = json!(free_port(AUTO_PORTS, sites, &[port])?);
+    }
+    let outer = [port, port_in(m.get("ca"))];
+    let inner = m.get("innerPort").and_then(Value::as_u64);
+    if m.get("kind").is_some_and(|k| k != "static") && inner.is_none_or(|p| outer.iter().any(|o| u64::from(*o) == p)) {
+        m.insert("innerPort".into(), json!(free_port(INNER_PORTS, sites, &outer)?));
     }
     Ok(())
 }
@@ -528,7 +497,7 @@ fn op_cert_apply(id: &str, cert: &Value, lan: Option<&Value>) -> Result<Value> {
 
 fn op_remove(id: &str) -> Result<Value> {
     let s = find(id)?;
-    commit(sites().into_iter().filter(|x| x.id != s.id).collect())?;
+    commit(sites().into_iter().filter(|x| x.id != s.id).collect(), false)?;
     stop_app(id);
     M.apps.lock().unwrap().remove(id);
     let _ = std::fs::remove_dir_all(paths::site_logs(id));
@@ -560,8 +529,8 @@ fn op_restart(id: &str) -> Result<Value> {
     let mut m = find(id)?.to_map();
     m.insert("stopped".into(), json!(false));
     let s = check_new(m)?;
-    stop_app(id);
     replace(&s)?;
+    stop_app(id);
     if s.kind == Kind::Php {
         apache::reload()?;
     }
@@ -789,6 +758,17 @@ fn watch_code() {
     }
 }
 
+/// Apache 가 쓰는 PHP 사이트의 로그는 앱의 로그와 달리 우리를 거치지 않으므로 따로 크기를 봄
+fn watch_php_logs() {
+    loop {
+        let php: Vec<Site> = sites().into_iter().filter(|s| s.kind == Kind::Php).collect();
+        if let Err(e) = apache::rotate_logs(&php) {
+            eprintln!("PHP 사이트의 로그를 넘기지 못함: {e}");
+        }
+        std::thread::sleep(Duration::from_secs(30));
+    }
+}
+
 /// 관리자를 켤 때 한 번 부름. Caddy 를 내려받을 때까지 돌아오지 않을 수 있어 별도 스레드에서 부름
 pub fn start() {
     {
@@ -809,6 +789,7 @@ pub fn start() {
         }
     }
     std::thread::spawn(watch_code);
+    std::thread::spawn(watch_php_logs);
     if let Err(e) = apache::hide_in_vhosts() {
         eprintln!("가상 호스트에 숨김 규칙을 넣지 못함: {e}");
     }

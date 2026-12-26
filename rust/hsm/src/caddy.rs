@@ -152,6 +152,9 @@ pub fn request_stop() {
 
 /// 비밀번호는 명령줄이 아니라 표준 입력으로 넘겨 프로세스 목록에 남지 않게 함
 pub fn hash_password(plain: &str) -> Result<String> {
+    if plain.len() > 72 {
+        crate::bail!("비밀번호가 너무 긺. 영문 72자, 한글 24자까지 쓸 수 있음");
+    }
     let exe = exe().to_string_lossy().into_owned();
     let out = util::run(&[&exe, "hash-password", "--algorithm", "bcrypt", "--bcrypt-cost", "12"], None, &[], 30.0, Some(plain)).1;
     // \$2[aby]\$\S+
@@ -274,3 +277,14 @@ pub fn apply(sites: &[Site]) -> Result<()> {
     Ok(())
 }
 
+
+#[cfg(test)]
+mod tests {
+    /// bcrypt 는 72바이트까지만 받음(S12)
+    #[test]
+    fn long_password_is_explained() {
+        for long in ["a".repeat(73), "가".repeat(25)] {
+            assert!(super::hash_password(&long).unwrap_err().0.contains("영문 72자, 한글 24자"));
+        }
+    }
+}

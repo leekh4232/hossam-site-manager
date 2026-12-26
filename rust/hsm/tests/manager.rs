@@ -1,80 +1,16 @@
-//! 빌드한 hsm 을 임시 데이터 폴더와 다른 포트로 띄워 봄. 실제 데이터, 자동 시작 등록(맥), hosts 파일은 건드리지 않음.
-//! 다른 판으로 돌려 볼 때는 HSM_TEST_EXE 에 실행 파일을 적음.
+//! 관리자를 켜고 끄는 일. 실제 데이터, 자동 시작 등록(맥), hosts 파일은 건드리지 않음.
 
-use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+mod common;
 
-use serde_json::{Value, json};
+use std::process::{Command, Stdio};
 
-struct Env {
-    root: PathBuf,
-    port: u16,
-}
+use common::*;
+use serde_json::json;
 
-fn exe() -> PathBuf {
-    std::env::var_os("HSM_TEST_EXE").map_or_else(|| env!("CARGO_BIN_EXE_hsm").into(), PathBuf::from)
-}
-
-impl Env {
-    fn new(name: &str, port: u16) -> Env {
-        let root = std::env::temp_dir().join(format!("hsm-e2e-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("home")).unwrap();
-        let root = if cfg!(windows) { root } else { root.canonicalize().unwrap() };
-        let e = Env { root, port };
-        // httpd: 사용자의 Apache 를 건드리지 않게 막음
-        e.put("data/config.json", &json!({"port": port, "httpd": "/no/httpd", "httpdConf": e.root.join("no.conf")}).to_string());
-        e
-    }
-
-    fn put(&self, path: &str, text: &str) {
-        let path = self.root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-
-    fn command(&self, args: &[&str]) -> Command {
-        let mut c = Command::new(exe());
-        c.args(args).env("HSM_DATA_DIR", self.root.join("data")).env("HSM_NO_TRAY", "1").env_remove("CLAUDE_CONFIG_DIR").env_remove("CODEX_HOME");
-        // Caddy 를 내려받지 않게 막음
-        c.env("https_proxy", "http://127.0.0.1:9").stdin(Stdio::null());
-        if !cfg!(windows) {
-            c.env("HOME", self.root.join("home"));
-        }
-        c
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        self.command(args).output().unwrap()
-    }
-
-    fn ok(&self, args: &[&str]) -> String {
-        let r = self.run(args);
-        assert!(r.status.success(), "{args:?}: {}{}", text(&r.stdout), text(&r.stderr));
-        text(&r.stdout)
-    }
-
-    fn fails(&self, args: &[&str]) -> String {
-        let r = self.run(args);
-        assert!(!r.status.success(), "실패해야 함: {args:?}");
-        text(&r.stderr)
-    }
-
-    fn up(&self) -> bool {
-        std::net::TcpStream::connect(("127.0.0.1", self.port)).is_ok()
-    }
-
-    #[allow(dead_code)]
-    fn list(&self) -> Value {
-        serde_json::from_str(&self.ok(&["list"])).unwrap()
-    }
-}
-
-impl Drop for Env {
-    fn drop(&mut self) {
-        let _ = self.run(&["manager", "stop"]);
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
+/// 관리자가 떠 있는지
+fn up(e: &Env) -> bool {
+    let config: serde_json::Value = serde_json::from_str(&e.read("data/config.json")).unwrap();
+    std::net::TcpStream::connect(("127.0.0.1", config["port"].as_u64().unwrap() as u16)).is_ok()
 }
 
 fn text(b: &[u8]) -> String {
@@ -83,7 +19,7 @@ fn text(b: &[u8]) -> String {
 
 #[test]
 fn closed_output_is_not_an_error() {
-    let e = Env::new("pipe", 4611);
+    let e = Env::new("pipe", false, json!({}));
     let mut child = e.command(&["help"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     drop(child.stdout.take());
     let r = child.wait_with_output().unwrap();
@@ -93,11 +29,14 @@ fn closed_output_is_not_an_error() {
 
 #[test]
 fn names_other_manager_on_same_port() {
-    let (a, b) = (Env::new("one", 4612), Env::new("two", 4612));
-    a.ok(&["manager", "start"]);
+    let (a, b) = (Env::new("one", false, json!({})), Env::new("two", false, json!({})));
+    let mine = b.read("data/config.json");
+    b.put("data/config.json", &a.read("data/config.json"));
+    a.hsm(&["manager", "start"]);
     b.put("data/token", "다른 폴더의 토큰");
     let why = b.fails(&["list"]);
-    assert!(why.contains("4612") && why.contains("config.json") && why.contains("다른 포트"), "{why}");
+    b.put("data/config.json", &mine);
+    assert!(why.contains("config.json") && why.contains("다른 포트"), "{why}");
 }
 
 /// 자동 시작을 등록하지 못해도 켜져 있던 관리자는 살아 있어야 함
@@ -105,13 +44,13 @@ fn names_other_manager_on_same_port() {
 #[test]
 fn failed_autostart_keeps_manager() {
     use std::os::unix::fs::PermissionsExt;
-    let e = Env::new("autostart", 4613);
-    let agents = e.root.join("home/Library/LaunchAgents");
+    let e = Env::new("autostart", false, json!({}));
+    let agents = e.at("home/Library/LaunchAgents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(0o555)).unwrap();
-    e.ok(&["manager", "start"]);
+    e.hsm(&["manager", "start"]);
     let why = e.fails(&["autostart", "on"]);
-    assert!(e.up(), "{why}");
+    assert!(up(&e), "{why}");
     assert_eq!(files(&agents), 0);
 }
 
@@ -124,20 +63,20 @@ fn files(dir: &std::path::Path) -> usize {
 #[cfg(windows)]
 #[test]
 fn stopped_task_still_starts_at_logon() {
-    let e = Env::new("task A&B%20", 4614);
+    let e = Env::new("task A&B%20", false, json!({}));
     let tasks = || {
         let r = Command::new("schtasks").args(["/Query", "/XML"]).output().unwrap();
         let all = text(&r.stdout);
-        let data = e.root.join("data").to_string_lossy().replace('&', "&amp;");
+        let data = e.at("data").to_string_lossy().replace('&', "&amp;");
         all.split("<Task ").find(|t| t.contains(&data)).unwrap_or("").to_string()
     };
     // 화면 세션이 없는 곳(Actions)에서는 등록까지만 되고 작업이 관리자를 띄우지 못할 수 있음
     let on = e.run(&["autostart", "on"]);
     let xml = tasks();
-    assert!(xml.contains("<TimeTrigger>") && xml.contains("hsm-background.exe"), "{}{xml}", text(&on.stderr));
-    e.ok(&["manager", "stop"]);
+    assert!(xml.contains("<TimeTrigger>") && xml.contains("hsm-background.exe"), "{}{xml}", on.2);
+    e.hsm(&["manager", "stop"]);
     let xml = tasks();
-    assert!(!e.up());
+    assert!(!up(&e));
     assert!(xml.contains("<LogonTrigger>") && !xml.contains("<TimeTrigger>") && !xml.contains("<Enabled>false</Enabled>"), "{xml}");
     let _ = e.run(&["autostart", "off"]);
     assert_eq!(tasks(), "");
@@ -146,20 +85,20 @@ fn stopped_task_still_starts_at_logon() {
 /// 창 없는 실행 파일이 & 와 % 가 든 폴더에서도 관리자를 띄우고, 관리자가 끝나면 함께 끝나야 함
 #[test]
 fn background_runs_manager() {
-    let e = Env::new("bg A&B%20", 4615);
-    let log = e.root.join("data/manager.log");
+    let e = Env::new("bg A&B%20", false, json!({}));
+    let log = e.at("data/manager.log");
     let mut child = Command::new(env!("CARGO_BIN_EXE_hsm-background"))
-        .args([&log, &e.root.join("data")])
+        .args([&log, &e.at("data")])
         .env("HSM_NO_TRAY", "1")
         .env("https_proxy", "http://127.0.0.1:9")
         .spawn()
         .unwrap();
     let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while !e.up() {
+    while !up(&e) {
         assert!(std::time::Instant::now() < end, "{}", std::fs::read_to_string(&log).unwrap_or_default());
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    e.ok(&["manager", "stop"]);
+    e.hsm(&["manager", "stop"]);
     assert!(child.wait().unwrap().success());
     assert!(log.exists());
 }

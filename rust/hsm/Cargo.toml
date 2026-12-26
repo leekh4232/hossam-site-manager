@@ -61,4 +61,4 @@ libc = "0.2"
 
 # ---- 묶음 A 의 Windows 기능(포트 검사, Ctrl+C, 세션 확인). 위의 windows-sys 와 기능이 합쳐짐
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.101.0", features = ["Win32_Globalization", "Win32_Networking_WinSock", "Win32_System_Console", "Win32_System_RemoteDesktop", "Win32_System_Threading"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Globalization", "Win32_Storage_FileSystem", "Win32_Networking_WinSock", "Win32_System_Console", "Win32_System_RemoteDesktop", "Win32_System_Threading"] }

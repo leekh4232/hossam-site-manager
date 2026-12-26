@@ -133,6 +133,17 @@ private Q_SLOTS:
         f.write(QJsonDocument(QJsonObject{{"port", fake->serverPort()}}).toJson());
     }
 
+    // 윈도우 메모장이 저장한 설정(S24)
+    void config_with_bom_is_read() {
+        QFile f(data.filePath("config.json"));
+        QVERIFY(f.open(QIODevice::ReadWrite));
+        QByteArray text = f.readAll();
+        f.seek(0);
+        f.write("\xEF\xBB\xBF" + text);
+        f.close();
+        QVERIFY(Backend::isUp());
+    }
+
     void installing_ignores_close() {
         fake->answers["update_job"] = QJsonObject{{"running", false}, {"ok", true}, {"path", "/tmp/x.zip"}};
         fake->delays["update_install"] = 700;
