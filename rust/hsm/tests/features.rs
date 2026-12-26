@@ -66,7 +66,8 @@ fn site_commands() {
 
     // 요청 크기와 동시 요청 제한
     e.hsm(&["update", "app", "maxBodyMB=1", "maxConcurrent=1"]);
-    assert_eq!((post(app, 1000), post(app, 2 * 1024 * 1024)), (200, 413));
+    // 한도를 많이 넘기면 서버가 다 읽지 않고 끊어 Windows 에서는 받은 답까지 버려지므로 조금만 넘김
+    assert_eq!((post(app, 1000), post(app, 1024 * 1024 + 1000)), (200, 413));
     let slow = std::thread::spawn(move || get(app, "/slow"));
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(get(app, "/").0, 503);
