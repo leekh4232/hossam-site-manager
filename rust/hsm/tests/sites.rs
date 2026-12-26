@@ -111,3 +111,22 @@ fn failed_change_leaves_sites_alone() {
     e.hsm(&["remove", "php"]);
     assert_eq!(site(&e, "php"), Value::Null);
 }
+
+/// 한글 주석이 든 요구 파일과 이모지를 출력하는 앱. Windows 의 파이썬은 기본 인코딩이 UTF-8 이 아님(Q7 Q8)
+#[test]
+fn flask_speaks_utf8() {
+    let e = Env::new("flask", true, json!({}));
+    e.put("A&B%20 앱/requirements.txt", "# 한글 주석: 웹 서버\nflask\n");
+    e.put("A&B%20 앱/wsgi.py", "from flask import Flask\napp = Flask(__name__)\nprint('한글 로그 🚀', flush=True)\n\n@app.get('/')\ndef home():\n    print('요청 ✅', flush=True)\n    return 'FLASK'\n");
+    let web = port();
+    e.hsm(&["manager", "start"]);
+    e.hsm(&["add", "fl", "kind=flask", &format!("dir={}", e.path("A&B%20 앱")), &format!("port={web}")]);
+    until("설치가 끝남", || {
+        let s = site(&e, "fl");
+        assert_ne!(s["state"], "error", "{s}\n{}", e.read("data/logs/fl/app.log"));
+        s["state"] == "running"
+    });
+    assert!(get(web, "/").1.contains("FLASK"));
+    let log = e.read("data/logs/fl/app.log");
+    assert!(log.contains("한글 로그 🚀") && log.contains("요청 ✅"), "{log}");
+}

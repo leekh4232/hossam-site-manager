@@ -631,7 +631,7 @@ fn signal(action: &str) -> Result<(i32, String)> {
     if let Some(name) = service()? {
         let (code, out) = httpd(&["-k", action, "-n", &name])?;
         if needs_admin(&out) {
-            crate::bail!("Apache 가 윈도우 서비스({name})라 관리자 권한이 있어야 켜고 끄거나 다시 읽힘. 윈도우의 「서비스」 앱에서 {name} 을 다시 시작함");
+            crate::bail!("Apache 가 윈도우 서비스({name})라 관리자 권한이 있어야 켜고 끔. 윈도우의 「서비스」 앱에서 {name} 을 켜거나 끔");
         }
         // httpd 는 서비스를 다루지 못해도 0 으로 끝나고 (OS 번호) 가 든 오류만 남김
         return Ok((if out.contains("(OS ") { 1 } else { code }, out));

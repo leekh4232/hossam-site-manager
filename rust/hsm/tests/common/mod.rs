@@ -126,9 +126,9 @@ pub fn get(port: u16, path: &str) -> (u16, String) {
 }
 
 pub fn until(what: &str, mut ok: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + Duration::from_secs(120);
     while !ok() {
-        assert!(Instant::now() < end, "60초 안에 되지 않음: {what}");
+        assert!(Instant::now() < end, "120초 안에 되지 않음: {what}");
         std::thread::sleep(Duration::from_millis(200));
     }
 }

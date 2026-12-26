@@ -104,13 +104,13 @@ fn apache_service() {
         let config: serde_json::Value = serde_json::from_str(&e.read("data/config.json")).unwrap();
         std::net::TcpStream::connect(("127.0.0.1", config["port"].as_u64().unwrap() as u16)).is_ok()
     });
-    let saved = e.read("httpd.conf");
-    for args in [&["apache_control", "action=stop"][..], &["apache_control", "action=restart"], &["apache_settings", "serverName=changed"]] {
-        let why = e.fails(args);
-        println!("{args:?}: {why}");
-        assert!(why.contains("관리자 권한") && why.contains(NAME), "{why}");
-    }
-    assert_eq!((e.read("httpd.conf"), get(main, "/").0), (saved, 200));
+    let why = e.fails(&["apache_control", "action=stop"]);
+    assert!(why.contains("관리자 권한") && why.contains(NAME), "{why}");
+    assert_eq!(get(main, "/").0, 200);
+    // 다시 읽기는 보통 권한으로도 되므로 설정은 바꿀 수 있음
+    let moved = port();
+    e.hsm(&["apache_settings", &format!("listen=[\"127.0.0.1:{moved}\"]")]);
+    until("바꾼 포트로 열림", || get(moved, "/").0 == 200);
     e.hsm(&["manager", "stop"]);
     ok(&httpd, &["-k", "stop", "-n", NAME]);
     ok(&httpd, &["-k", "uninstall", "-n", NAME]);
