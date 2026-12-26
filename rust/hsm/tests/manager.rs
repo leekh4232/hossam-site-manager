@@ -124,3 +124,22 @@ fn update_check_avoids_limited_api() {
     let asked: Vec<String> = rx.try_iter().collect();
     assert!(!asked.is_empty() && asked.iter().all(|l| l.starts_with("CONNECT github.com:443 ")), "{asked:?}");
 }
+
+/// 관리자가 끝나면서 답이 본문 앞에서 끊기면 꺼진 것으로 봄. 다른 프로그램이 포트를 쓴다고 하지 않음
+#[test]
+fn cut_answer_means_manager_is_down() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let e = Env::new("cut", false, json!({}));
+    e.put("data/config.json", &json!({"port": port.local_addr().unwrap().port(), "httpd": "/no/httpd", "httpdConf": e.path("no.conf")}).to_string());
+    std::thread::spawn(move || {
+        for mut s in port.incoming().flatten() {
+            let mut request = BufReader::new(s.try_clone().unwrap());
+            let head: Vec<String> = request.by_ref().lines().map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
+            let _ = request.read_exact(&mut [0; 2]); // 본문 {}
+            assert!(head[0].starts_with("POST /ping "), "{head:?}");
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n");
+        }
+    });
+    e.hsm(&["manager", "stop"]);
+}

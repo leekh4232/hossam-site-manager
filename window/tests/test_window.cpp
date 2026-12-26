@@ -34,6 +34,7 @@ public:
     QHash<QString, QString> errors;  // 거절할 명령과 까닭
     QHash<QString, int> delays;      // 답을 늦출 시간(ms). 음수면 답하지 않음
     QHash<QString, int> statuses;
+    bool cut = false;                // 답의 본문을 보내지 않고 끊음
     QList<QPair<QString, QJsonObject>> calls;
 
     Fake() {
@@ -69,7 +70,7 @@ private:
         QJsonObject o = errors.contains(name) ? QJsonObject{{"error", errors[name]}} : answers.value(name).toObject();
         int status = statuses.value(name, errors.contains(name) ? 400 : 200);
         QByteArray body = QJsonDocument(o).toJson(QJsonDocument::Compact);
-        sock->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+        sock->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + (cut ? QByteArray() : body));
         sock->disconnectFromHost();
     }
 };
@@ -182,6 +183,16 @@ private Q_SLOTS:
         bool up = false;
         inBackground(this, [] { return Backend::isUp(); }, [&up](bool b) { up = b; }, [](const QString &) {});
         QTRY_VERIFY_WITH_TIMEOUT(up, 10000);
+    }
+
+    // 관리자가 끝나면서 답이 끊기면 꺼진 것으로 봄
+    void cut_answer_means_manager_is_down() {
+        fake->cut = true;
+        bool up = true;
+        QString why;
+        inBackground(this, [] { return Backend::isUp(); }, [&up](bool b) { up = b; }, [&why](const QString &e) { why = e; });
+        QTRY_VERIFY_WITH_TIMEOUT(!up || !why.isEmpty(), 10000);
+        QCOMPARE(why, QString());
     }
 
     void installing_ignores_close() {

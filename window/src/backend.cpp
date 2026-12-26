@@ -189,6 +189,7 @@ QJsonValue postOnce(const QString &name, const QJsonObject &args, int timeout) {
     t.start();
     const qint64 limit = qint64(timeout) * 1000;
     bool ended = false;
+    qint64 size = 0;
     while (!ended && t.elapsed() < limit) {
         if (sock.bytesAvailable())
             raw += sock.readAll();
@@ -198,7 +199,7 @@ QJsonValue postOnce(const QString &name, const QJsonObject &args, int timeout) {
             int at = head.indexOf("content-length:");
             if (at >= 0) {
                 int lineEnd = head.indexOf("\r\n", at);
-                qint64 size = head.mid(at + 15, (lineEnd < 0 ? head.size() : lineEnd) - at - 15).trimmed().toLongLong();
+                size = head.mid(at + 15, (lineEnd < 0 ? head.size() : lineEnd) - at - 15).trimmed().toLongLong();
                 ended = raw.size() - end - 4 >= size;
             }
         }
@@ -215,6 +216,8 @@ QJsonValue postOnce(const QString &name, const QJsonObject &args, int timeout) {
         throw ConnectionError(QStringLiteral("관리자가 답하지 않고 연결을 끊음"));
     int status = raw.mid(raw.indexOf(' ') + 1, 3).toInt();
     QByteArray payload = raw.mid(end + 4);
+    if (payload.size() < size)  // 관리자가 끝나면서 끊김
+        throw ConnectionError(QStringLiteral("관리자의 답이 도중에 끊김"));
     QJsonParseError error;
     QJsonDocument doc = QJsonDocument::fromJson(payload, &error);
     if (error.error != QJsonParseError::NoError)

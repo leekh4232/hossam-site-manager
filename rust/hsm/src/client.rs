@@ -107,7 +107,8 @@ fn post_once(name: &str, args: &Map<String, Value>, wait: Duration) -> std::resu
     let mut body = &raw[split + 4..];
     let length = head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.trim().parse::<usize>().ok()));
     if let Some(n) = length {
-        body = &body[..n.min(body.len())];
+        // 관리자가 끝나면서 답이 도중에 끊김
+        body = body.get(..n).ok_or_else(|| Fail::Down("관리자의 답이 도중에 끊김".into()))?;
     }
     let Ok(value) = serde_json::from_slice::<Value>(body) else {
         return Err(Fail::Error(HsmError(format!("포트 {port} 를 다른 프로그램이 쓰고 있음"))));

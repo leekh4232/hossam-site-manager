@@ -1,7 +1,7 @@
 [package]
 name = "hsm"
 # 프로그램 버전은 hsm/__init__.py 와 같게 맞춤(업데이트가 이 값으로 비교함)
-version = "0.12.4"
+version = "0.12.5"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
