@@ -112,6 +112,16 @@ fn same(a: &str, b: &str) -> bool {
     if WIN { a.to_lowercase() == b.to_lowercase() } else { a == b }
 }
 
+pub(crate) fn resolve(p: &str) -> String {
+    match std::fs::canonicalize(p) {
+        Ok(r) => {
+            let r = r.to_string_lossy().into_owned();
+            pyp(r.strip_prefix(r"\\?\").unwrap_or(&r))
+        }
+        Err(_) => pyp(p),
+    }
+}
+
 fn data() -> String {
     pyp(&util::data().to_string_lossy())
 }
@@ -362,9 +372,7 @@ pub(crate) fn conf_file() -> Result<String> {
     let (root, file) = (v_value(&out, "HTTPD_ROOT"), v_value(&out, "SERVER_CONFIG_FILE"));
     let Some(file) = file else { crate::bail!("Apache 정보를 읽지 못함: {}", head(out.trim_matches(py_space), 300)) };
     let home = if WIN {
-        let real = std::fs::canonicalize(&exe).map(|p| p.to_string_lossy().into_owned()).unwrap_or(exe.clone());
-        let real = real.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(real);
-        parent(&parent(&pyp(&real)))
+        parent(&parent(&resolve(&exe)))
     } else {
         pyp(root.as_deref().unwrap_or("/"))
     };
@@ -417,8 +425,23 @@ fn pid_file() -> Result<std::io::Result<String>> {
     Ok(Ok(join(&join(&root, "logs"), "httpd.pid")))
 }
 
+fn read_pid(pid_file: &str) -> Option<u32> {
+    read(pid_file).ok()?.trim_matches(py_space).parse().ok()
+}
+
 fn running_at(pid_file: &str) -> bool {
-    read(pid_file).ok().and_then(|t| t.trim_matches(py_space).parse::<u32>().ok()).is_some_and(crate::proc::is_alive)
+    let Some(pid) = read_pid(pid_file) else { return false };
+    // 강제로 꺼지면 PID 파일이 남고, 그 번호를 다른 프로그램이 받을 수 있음
+    #[cfg(windows)]
+    if let Some(exe) = crate::proc::image(pid) {
+        return is_our_exe(&exe);
+    }
+    crate::proc::is_alive(pid)
+}
+
+#[cfg(windows)]
+fn is_our_exe(path: &str) -> bool {
+    binary().is_ok_and(|exe| same(&resolve(path), &resolve(&exe)))
 }
 
 pub(crate) fn running() -> Result<bool> {
@@ -440,10 +463,91 @@ fn brew() -> Result<Option<String>> {
 fn command(action: &str) -> Result<()> {
     let (code, out) = match brew()? {
         Some(b) => run(&[&b, "services", action, "httpd"], 60.0),
-        None => httpd(&["-k", action])?,
+        None => signal(action)?,
     };
     if code != 0 {
         crate::bail!("Apache 명령 실패({action}): {}", tail(out.trim_matches(py_space), 500));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn signal(action: &str) -> Result<(i32, String)> {
+    httpd(&["-k", action])
+}
+
+/// httpd -k 는 서비스로 등록한 Apache 에만 들음. 압축만 푼 Apache 는 직접 띄우고, 끄기와 다시 읽기는
+/// httpd 가 기다리는 이벤트(apPID_shutdown, apPID_restart)로 알림
+#[cfg(windows)]
+fn signal(action: &str) -> Result<(i32, String)> {
+    if let Some(name) = service()? {
+        return httpd(&["-k", action, "-n", &name]);
+    }
+    if action == "start" {
+        start_directly()?;
+    } else {
+        let pid = read_pid(&pid_file()??).filter(|&pid| crate::proc::image(pid).is_some_and(|exe| is_our_exe(&exe)));
+        let Some(pid) = pid else { crate::bail!("PID 파일의 프로세스가 이 Apache({})인지 확인하지 못함", binary()?) };
+        let event = if action == "stop" { "shutdown" } else { "restart" };
+        crate::proc::set_event(&format!("ap{pid}_{event}"))?;
+    }
+    Ok((0, String::new()))
+}
+
+/// 이 Apache 를 가리키는 서비스의 이름. 꺼져 있는 서비스도 찾음
+#[cfg(windows)]
+fn service() -> Result<Option<String>> {
+    let (code, out) = run(&["reg", "query", r"HKLM\SYSTEM\CurrentControlSet\Services", "/s", "/v", "ImagePath"], 30.0);
+    if code != 0 {
+        crate::bail!("Windows 서비스 목록을 읽지 못함: {}", tail(out.trim_matches(py_space), 300));
+    }
+    Ok(service_programs(&out).into_iter().find(|(_, exe)| is_our_exe(exe)).map(|(name, _)| name))
+}
+
+/// reg query 의 출력에서 (서비스 이름, 실행 파일)
+#[cfg(any(windows, test))]
+fn service_programs(out: &str) -> Vec<(String, String)> {
+    let re = Regex::new(r#"(?i)^\s+ImagePath\s+REG_\w+\s+(?:"([^"]+)"|(.+?\.exe)(?:\s|$))"#).unwrap();
+    let mut name = "";
+    let mut found = Vec::new();
+    for line in out.lines() {
+        if line.starts_with("HKEY_") {
+            name = line.trim_end().rsplit('\\').next().unwrap_or("");
+        } else if let Some(m) = re.captures(line) {
+            let exe = m.get(1).or(m.get(2)).map_or("", |g| g.as_str());
+            found.push((name.to_string(), exe.to_string()));
+        }
+    }
+    found
+}
+
+/// 창 없이 띄움. 관리자가 끝나도 남음
+#[cfg(windows)]
+fn start_directly() -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    let mut confs = Vec::new();
+    for p in files()? {
+        confs.push(Conf::new(&read(&p)?));
+    }
+    for port in listens(confs.iter()) {
+        if u16::try_from(port).is_ok_and(|p| !util::is_port_free(p)) {
+            crate::bail!("{port} 포트를 다른 프로그램이 쓰고 있어 Apache 를 시작하지 않음");
+        }
+    }
+    let (exe, conf, log) = (binary()?, conf_file()?, join(&here(), "start.log"));
+    std::fs::create_dir_all(here())?;
+    let out = std::fs::File::create(&log)?;
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.args(["-f", &conf]).current_dir(parent(&exe)).stdin(std::process::Stdio::null()).stdout(out.try_clone()?).stderr(out);
+    cmd.creation_flags(0x0800_0000 | 0x0000_0200); // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+    let mut child = cmd.spawn()?;
+    let end = Instant::now() + Duration::from_secs(10);
+    while !running()? && Instant::now() < end {
+        if child.try_wait()?.is_some() {
+            let why = util::decode_output(&std::fs::read(&log)?);
+            crate::bail!("Apache 가 켜지지 않고 끝남: {}", tail(why.trim_matches(py_space), 500));
+        }
+        std::thread::sleep(Duration::from_millis(200));
     }
     Ok(())
 }
@@ -464,7 +568,7 @@ pub fn reload() -> Result<()> {
     if !running()? {
         return Ok(());
     }
-    let (code, out) = httpd(&["-k", if WIN { "restart" } else { "graceful" }])?;
+    let (code, out) = signal(if WIN { "restart" } else { "graceful" })?;
     if code != 0 {
         crate::bail!("Apache 를 다시 읽히지 못함: {}", tail(out.trim_matches(py_space), 500));
     }
@@ -1442,6 +1546,13 @@ mod tests {
             bind("op_vhost", &m(json!({})), &[("name", true), ("root", true)]).unwrap_err().0,
             "인자가 맞지 않음: op_vhost() missing 2 required positional arguments: 'name' and 'root'"
         );
+    }
+
+    #[test]
+    fn service_programs_from_reg_query() {
+        let out = "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Apache24\r\n    ImagePath    REG_EXPAND_SZ    \"C:\\My Apps\\bin\\httpd.exe\" -k runservice\r\n\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\b\r\n    ImagePath    REG_SZ    C:\\b\\httpd.exe -k runservice\r\n";
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(service_programs(out), [pair("Apache24", r"C:\My Apps\bin\httpd.exe"), pair("b", r"C:\b\httpd.exe")]);
     }
 
     #[test]

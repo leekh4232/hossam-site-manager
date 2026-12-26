@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use regex_lite::Regex;
 use serde_json::{Map, Value, json};
 
-use crate::apache::{self, bind, exists, file_name, head, is_dir, join, parent, py_str, pyp, slash};
+use crate::apache::{self, bind, exists, file_name, head, is_dir, join, parent, py_str, pyp, resolve, slash};
 use crate::httpdconf::{Conf, py_space, py_word, quote, words};
 use crate::util::{self, Result, WIN};
 
@@ -136,6 +136,10 @@ fn ask() -> Result<Ask> {
     let json_part = out.rsplit_once("@@").map(|(_, b)| b).unwrap_or(&out);
     match serde_json::from_str::<Value>(json_part) {
         Ok(Value::Object(mut m)) => {
+            // Windows 의 php.ini 예시는 extension_dir = "ext". PHP 는 php.exe 폴더에서 찾음
+            if let Some(ext) = text(&m, "ext").filter(|_| WIN) {
+                m.insert("ext".into(), json!(join(&parent(&exe), &ext)));
+            }
             m.insert("binary".into(), json!(exe));
             m.insert("iniDir".into(), json!(folder));
             Ok(m)
@@ -150,22 +154,13 @@ fn glob(dir: &str, ok: impl Fn(&str) -> bool) -> Vec<String> {
     rd.flatten().filter(|e| ok(&e.file_name().to_string_lossy())).map(|e| pyp(&e.path().to_string_lossy())).collect()
 }
 
-fn resolve(p: &str) -> String {
-    match std::fs::canonicalize(p) {
-        Ok(r) => {
-            let r = r.to_string_lossy().into_owned();
-            pyp(r.strip_prefix(r"\\?\").unwrap_or(&r))
-        }
-        Err(_) => pyp(p),
-    }
-}
-
 /// 컴퓨터에 설치된 PHP 의 Apache 모듈
 fn modules() -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     if WIN {
-        for d in ["C:/php", "C:/xampp/php"] {
-            found.extend(glob(d, |n| {
+        let chosen = util::config().text("php").map(|p| parent(&pyp(p)));
+        for d in ["C:/php", "C:/xampp/php"].into_iter().map(str::to_string).chain(chosen) {
+            found.extend(glob(&d, |n| {
                 let n = n.to_lowercase();
                 n.starts_with("php") && n.ends_with("apache2_4.dll")
             }));

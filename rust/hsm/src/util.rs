@@ -247,7 +247,21 @@ pub fn run(cmd: &[&str], cwd: Option<&Path>, env: &[(&str, &str)], timeout: f64,
         }
     };
     let bytes = out.join().unwrap_or_default();
-    (code, String::from_utf8_lossy(&bytes).into_owned())
+    (code, decode_output(&bytes))
+}
+
+/// 명령이 남긴 글. Windows 의 오류 글은 UTF-8 이 아니라 시스템 코드 페이지(한국어는 949)일 수 있음
+pub fn decode_output(bytes: &[u8]) -> String {
+    #[cfg(windows)]
+    if std::str::from_utf8(bytes).is_err() {
+        use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar};
+        let mut wide = vec![0u16; bytes.len()];
+        let n = unsafe { MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), bytes.len() as i32, wide.as_mut_ptr(), wide.len() as i32) };
+        if n > 0 {
+            return String::from_utf16_lossy(&wide[..n as usize]);
+        }
+    }
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 pub fn powershell(script: &str) -> (i32, String) {

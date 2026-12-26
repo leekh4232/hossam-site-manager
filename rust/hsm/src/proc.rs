@@ -53,6 +53,41 @@ pub fn is_alive(pid: u32) -> bool {
     false
 }
 
+/// 프로세스의 실행 파일 경로. 다른 사용자(서비스 등)의 것은 권한이 없어 None 일 수 있음
+#[cfg(windows)]
+pub fn image(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let mut name = vec![0u16; 32768];
+        let mut size = name.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut size) != 0;
+        CloseHandle(process);
+        ok.then(|| String::from_utf16_lossy(&name[..size as usize]))
+    }
+}
+
+/// 다른 프로세스가 기다리는 이름 있는 이벤트를 켬
+#[cfg(windows)]
+pub fn set_event(name: &str) -> std::io::Result<()> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    unsafe {
+        let event = OpenEventW(EVENT_MODIFY_STATE, 0, wide.as_ptr());
+        if event.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let result = if SetEvent(event) == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) };
+        CloseHandle(event);
+        result
+    }
+}
+
 fn wait_while(mut left: impl FnMut() -> bool, seconds: f64) -> bool {
     let end = Instant::now() + Duration::from_secs_f64(seconds);
     while left() {

@@ -315,6 +315,8 @@ void CertsDialog::request(const QString &name, const QJsonObject &args, const QS
 void CertsDialog::add(const QString &command) {
     if (CertForm(this, command, data).exec()) {
         say("저장했습니다.", GREEN);
+        if (command == "cert_issue")
+            cert->setCurrentIndex(-1);  // 고른 것을 비워 fill 이 방금 발급한 인증서를 고르게 함
         load();
     }
 }
