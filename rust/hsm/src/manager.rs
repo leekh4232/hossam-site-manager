@@ -500,14 +500,30 @@ fn op_remove(id: &str) -> Result<Value> {
     commit(sites().into_iter().filter(|x| x.id != s.id).collect(), false)?;
     stop_app(id);
     M.apps.lock().unwrap().remove(id);
-    for dir in [paths::site_logs(id), paths::envs(id)] {
-        // Windows 는 방금 끝난 앱과 Caddy 가 파일을 놓기 전에는 지우지 못함
-        let end = Instant::now() + Duration::from_secs(5);
-        while std::fs::remove_dir_all(&dir).is_err() && dir.exists() && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    }
+    clear_logs(id);
+    let _ = std::fs::remove_dir_all(paths::envs(id));
     Ok(json!({"removed": id}))
+}
+
+/// 지운 사이트의 로그를 없앰. Caddy 는 한 번 연 접속 기록을 끝날 때까지 쥐고 있어, 지우면 같은 이름으로 다시 추가한
+/// 사이트의 기록이 사라지고 Windows 에서는 지워지지도 않음. 그래서 비우기만 하고 빈 폴더는 다음에 켤 때 지움
+fn clear_logs(id: &str) {
+    let access = paths::access_log(id);
+    for f in std::fs::read_dir(paths::site_logs(id)).into_iter().flatten().flatten().map(|f| f.path()) {
+        let _ = if f == access { std::fs::File::create(f).map(|_| ()) } else { std::fs::remove_file(f) };
+    }
+    let _ = std::fs::remove_dir(paths::site_logs(id));
+}
+
+/// 지운 사이트가 남긴 빈 로그 폴더를 지움. Caddy 를 켜기 전에 부름
+fn remove_empty_logs() {
+    for dir in std::fs::read_dir(paths::logs()).into_iter().flatten().flatten().map(|d| d.path()).filter(|d| d.is_dir()) {
+        let access = dir.join("access.log");
+        if access.metadata().is_ok_and(|m| m.len() == 0) {
+            let _ = std::fs::remove_file(access);
+        }
+        let _ = std::fs::remove_dir(dir);
+    }
 }
 
 /// 켤 사이트. 꺼져 있는 동안 다른 프로그램이 안쪽 포트를 가져갔으면 새로 고름
@@ -851,6 +867,7 @@ pub fn start() {
         }
     }
     *M.caddy_error.lock().unwrap() = None;
+    remove_empty_logs();
     match caddy::spec() {
         Ok(spec) => CADDY.start(spec, Arc::new(caddy_started)),
         Err(e) => *M.caddy_error.lock().unwrap() = Some(e.0),

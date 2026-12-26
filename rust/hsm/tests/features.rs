@@ -93,9 +93,20 @@ fn site_commands() {
     assert!(e.at("data/logs/app").exists());
     e.hsm(&["remove", "app"]);
     assert_eq!((get(app, "/").0, site(&e, "app")), (0, Value::Null));
-    let left: Vec<_> = ["data/logs/app", "data/envs/app"].iter().filter_map(|d| std::fs::read_dir(e.at(d)).ok()).flatten().flatten().map(|f| (f.path(), std::fs::remove_file(f.path()), std::fs::read_to_string(f.path()).unwrap_or_default())).collect();
-    assert!(left.is_empty(), "{left:?}");
+    assert!(!e.at("data/logs/app/app.log").exists() && !e.at("data/envs/app").exists());
+    assert_eq!(e.read("data/logs/app/access.log"), "");
     assert!(e.at("app/server.js").exists());
+
+    // 같은 이름으로 다시 추가해도 접속 기록이 보이고, 남은 빈 폴더는 다시 켤 때 지워짐
+    e.hsm(&["add", "app", "kind=static", &format!("dir={}", e.path("web")), &format!("port={app}")]);
+    until("다시 추가한 사이트의 접속 기록", || {
+        get(app, "/again");
+        e.hsm(&["logs", "app", "kind=access"]).to_string().contains("/again")
+    });
+    e.hsm(&["remove", "app"]);
+    e.hsm(&["manager", "stop"]);
+    e.hsm(&["manager", "start"]);
+    until("빈 로그 폴더를 지움", || !e.at("data/logs/app").exists());
 }
 
 fn kill_owner(port: &str) {
