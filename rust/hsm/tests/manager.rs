@@ -96,3 +96,31 @@ fn background_runs_manager() {
     assert!(child.wait().unwrap().success());
     assert!(log.exists());
 }
+
+/// 업데이트 확인은 로그인 없는 횟수 제한이 있는 api.github.com 을 부르지 않음. 받은 연결을 적는 프록시로 확인함(S48)
+#[test]
+fn update_check_avoids_limited_api() {
+    use std::io::{BufRead, BufReader, Write};
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", proxy.local_addr().unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for mut s in proxy.incoming().flatten() {
+            let head: Vec<String> = BufReader::new(&s).lines().map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
+            let _ = s.write_all(b"HTTP/1.1 502 no\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let _ = tx.send(head[0].clone());
+        }
+    });
+    let e = Env::new("update", false, json!({}));
+    assert!(e.command(&["manager", "start"]).env("https_proxy", address).status().unwrap().success());
+    let _ = rx.recv_timeout(std::time::Duration::from_secs(20)); // Caddy 를 받으려는 연결
+    // 창이 부르는 명령이라 명령줄에는 없음
+    let config: serde_json::Value = serde_json::from_str(&e.read("data/config.json")).unwrap();
+    let out = Command::new("curl")
+        .args(["-s", "--max-time", "30", "-H", &format!("Authorization: Bearer {}", e.read("data/token").trim()), "-d", r#"{"manual":true}"#, &format!("http://127.0.0.1:{}/update_check", config["port"])])
+        .output()
+        .unwrap();
+    assert!(text(&out.stdout).contains("GitHub 에 연결하지 못함"), "{}", text(&out.stdout));
+    let asked: Vec<String> = rx.try_iter().collect();
+    assert!(!asked.is_empty() && asked.iter().all(|l| l.starts_with("CONNECT github.com:443 ")), "{asked:?}");
+}

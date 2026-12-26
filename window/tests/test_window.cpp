@@ -479,6 +479,26 @@ private Q_SLOTS:
         QVERIFY(links[1].endsWith("/manual.html"));
     }
 
+    void failed_update_check_offers_release_page() {
+        fake->errors["update_check"] = "목록 파일을 받지 못함";
+        QDesktopServices::setUrlHandler("https", this, "opened");
+        links.clear();
+        Window w;
+        w.show();
+        auto seen = withDialog(&w, [](QDialog *d) {
+            auto *page = find(d, "릴리스 페이지 열기");
+            const bool ok = page && shows(d, "목록 파일을 받지 못함");
+            if (page)
+                page->click();
+            return ok;
+        });
+        w.checkUpdate(true);
+        QTRY_VERIFY(*seen);
+        QTRY_COMPARE(links.size(), 1);
+        QDesktopServices::unsetUrlHandler("https");
+        QVERIFY(links[0].endsWith("/releases/latest"));
+    }
+
     void quit_all_asks_and_tells_failure() {
         Window w;
         w.show();

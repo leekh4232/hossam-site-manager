@@ -148,7 +148,7 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 
 - HTTP 서버: `server.rs` 가 `std::net::TcpListener` 로 직접 받음. 요청은 로컬의 작은 POST 뿐이라 연결마다 스레드 하나로 충분함
 - HTTP 클라이언트: 관리자 호출(`client`), 앱 준비 확인(`/healthz`), Caddy 관리 API 는 로컬 평문 HTTP 라 std 로 직접 씀. Caddy 관리 API 의 유닉스 소켓도 `std::os::unix::net::UnixStream`
-- HTTPS 내려받기(Caddy, 업데이트, GitHub API): Python 판의 Caddy 처럼 운영체제의 `curl` 을 부름(맥과 Windows 10 이상에 있음, 운영체제 인증서 사용). TLS 크레이트를 넣지 않아 크기와 메모리가 늘지 않음. 진행률은 받는 파일 크기로, 취소는 curl 을 끝내서 함
+- HTTPS 내려받기(Caddy, 업데이트): Python 판의 Caddy 처럼 운영체제의 `curl` 을 부름(맥과 Windows 10 이상에 있음, 운영체제 인증서 사용). TLS 크레이트를 넣지 않아 크기와 메모리가 늘지 않음. 진행률은 받는 파일 크기로, 취소는 curl 을 끝내서 함
 - zip 확인·풀기: 맥은 `ditto`·`unzip -l`, Windows 는 `tar`(bsdtar 가 zip 을 읽음)
 - 시간: 로그 시각은 `util::utc_now_iso()` 가 직접 계산함(chrono 를 쓰지 않음)
 
@@ -469,6 +469,7 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 - 트레이에서 한 동작의 실패는 창이 보여도 늘 알림으로 보임
 - 운영체제 오류 글의 꼴: Rust 는 `No such file or directory (os error 2)`, Python 은 `[Errno 2] …`. 관리자 연결 거절, 업데이트 연결 실패(Rust 는 curl 의 오류 줄)도 같은 차이
 - 업데이트를 받다가 실패·취소하면 임시 폴더를 지움(Python 은 남김)
+- 업데이트 확인은 릴리스에 붙은 `latest.json` 만 읽음(Python 은 횟수 제한이 있는 GitHub API 를 부름). `hsm/update.py` 는 배포하는 앱이 쓰지 않아 고치지 않음
 - 사이트 종류 `hono` 는 Rust 판에만 있음. 종류를 알리는 오류 글에도 hono 가 더 들어감
 
 ### 맥 알림

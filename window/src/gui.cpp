@@ -507,8 +507,12 @@ QString UpdateDialog::how() const {
     return "프로그램이 있는 폴더에 쓸 수 없어 자동으로 바꾸지 못합니다. 맥은 앱을 응용 프로그램 폴더로 옮긴 뒤 다시 열어 주세요.";
 }
 
-void UpdateDialog::page() {
+static void openReleases() {
     QDesktopServices::openUrl(QUrl("https://github.com/leekh4232/hossam-site-manager/releases/latest"));
+}
+
+void UpdateDialog::page() {
+    openReleases();
     reject();
 }
 
@@ -1113,7 +1117,12 @@ void Window::checkUpdate(bool manual) {
         }
     }, [this, manual](const QString &message) {
         check->setEnabled(true);
-        if (manual)
-            QMessageBox::warning(this, "업데이트 확인", message);
+        if (!manual)
+            return;
+        QMessageBox box(QMessageBox::Warning, "업데이트 확인", message + "\n릴리스 페이지에서 새 버전이 있는지 볼 수 있습니다.", QMessageBox::Close, this);
+        QPushButton *page = box.addButton("릴리스 페이지 열기", QMessageBox::AcceptRole);
+        box.exec();
+        if (box.clickedButton() == page)
+            openReleases();
     });
 }

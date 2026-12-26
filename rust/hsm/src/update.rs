@@ -46,35 +46,16 @@ pub fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
     Some((parts[0].parse().ok()?, parts[1].parse().ok()?, parts[2].parse().ok()?))
 }
 
-/// 초안·시험판이거나 태그가 vX.Y.Z 꼴이 아니면 None
+/// 릴리스에 함께 올라가는 목록 파일(window/tools/release_manifest.py 가 만듦). 버전이 X.Y.Z 꼴이 아니면 None
 pub fn parse_release(data: &Value) -> Option<Release> {
-    let tag = match data.get("tag_name") {
-        Some(Value::String(s)) => s.clone(),
-        Some(v) => v.to_string(),
-        None => String::new(),
-    };
-    let version = parse_version(&tag)?;
-    let truthy = |k: &str| data.get(k).is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)));
-    if truthy("draft") || truthy("prerelease") {
-        return None;
-    }
-    // 이 저장소의 릴리스 첨부 파일만 받음
-    let prefix = format!("https://github.com/{REPO}/releases/download/");
-    let empty = Value::Object(Map::new());
-    let asset = data
-        .get("assets")
-        .and_then(Value::as_array)
-        .and_then(|a| a.iter().find(|a| a.get("name").and_then(Value::as_str) == Some(ASSET) && a.get("browser_download_url").and_then(Value::as_str).is_some_and(|u| u.starts_with(&prefix))))
-        .unwrap_or(&empty);
-    let s = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
-    let digest = s(asset.get("digest"));
-    Some(Release {
-        version: format!("{}.{}.{}", version.0, version.1, version.2),
-        notes: s(data.get("body")).trim().to_string(),
-        url: s(asset.get("browser_download_url")),
-        size: asset.get("size").and_then(Value::as_u64).unwrap_or(0),
-        sha256: digest.strip_prefix("sha256:").unwrap_or(&digest).to_string(),
-    })
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let (a, b, c) = parse_version(&text(data, "version"))?;
+    let version = format!("{a}.{b}.{c}");
+    let file = data.get("files").and_then(Value::as_array).and_then(|f| f.iter().find(|f| text(f, "name") == ASSET));
+    // 주소는 목록에서 읽지 않고 이 저장소의 릴리스 첨부 파일로만 만듦
+    let url = file.map(|_| format!("https://github.com/{REPO}/releases/download/v{version}/{ASSET}")).unwrap_or_default();
+    let file = file.unwrap_or(&Value::Null);
+    Some(Release { version, notes: text(data, "notes"), url, size: file.get("size").and_then(Value::as_u64).unwrap_or(0), sha256: text(file, "sha256") })
 }
 
 /// 주소를 받아 (HTTP 상태, 본문). curl 을 실행하지 못하거나 연결하지 못하면 Err(까닭)
@@ -102,15 +83,12 @@ static FOUND: Mutex<Option<Release>> = Mutex::new(None);
 
 /// current 보다 새 릴리스. 「이 버전 건너뛰기」로 넘긴 버전은 직접 확인했을 때(manual)만 알림
 pub fn find_update(current: &str, manual: bool) -> Result<Option<Release>> {
-    let (status, body) = fetch(&format!("https://api.github.com/repos/{REPO}/releases/latest")).map_err(|e| HsmError(format!("GitHub 에 연결하지 못함: {e}")))?;
-    if status == 404 {
-        return Ok(None); // 아직 릴리스가 없음
-    }
+    // api.github.com 은 로그인 없이 인터넷 주소마다 한 시간에 60번뿐이라, 같은 공유기의 다른 앱이 다 쓰면 막힘(S48)
+    let (status, body) = fetch(&format!("https://github.com/{REPO}/releases/latest/download/latest.json")).map_err(|e| HsmError(format!("GitHub 에 연결하지 못함: {e}")))?;
     if status >= 400 {
-        crate::bail!("GitHub 이 요청을 받지 않음(HTTP {status})");
+        crate::bail!("새 버전의 목록 파일을 받지 못함(HTTP {status})");
     }
-    let data: Value = serde_json::from_slice(&body).map_err(|e| HsmError(format!("GitHub 에 연결하지 못함: {e}")))?;
-    let Some(release) = parse_release(&data) else { return Ok(None) };
+    let Some(release) = serde_json::from_slice(&body).ok().and_then(|v| parse_release(&v)) else { crate::bail!("새 버전의 목록 파일을 읽지 못함") };
     if parse_version(&release.version) <= parse_version(current) {
         return Ok(None);
     }
@@ -536,22 +514,18 @@ pub fn call(name: &str, args: &Map<String, Value>) -> Option<Result<Value>> {
 mod tests {
     use super::*;
 
-    fn data(tag: &str, url: &str) -> Value {
-        json!({"tag_name": tag, "body": " 새 기능 \n", "assets": [
-            {"name": "other.zip", "browser_download_url": format!("https://github.com/{REPO}/releases/download/v9/other.zip"), "size": 1},
-            {"name": ASSET, "browser_download_url": url, "size": 42, "digest": "sha256:ABC"}]})
-    }
-
     #[test]
     fn reads_release() {
+        let data = |version: &str, name: &str| json!({"version": version, "notes": " 새 기능 \n", "files": [
+            {"name": "other.zip", "size": 1, "sha256": "x"},
+            {"name": name, "size": 42, "sha256": "ABC", "url": "https://evil.example/x.zip"}]});
         let own = format!("https://github.com/{REPO}/releases/download/v1.2.3/{ASSET}");
-        let r = parse_release(&data("v1.2.3", &own)).unwrap();
+        let r = parse_release(&data("1.2.3", ASSET)).unwrap();
         assert_eq!(r, Release { version: "1.2.3".into(), notes: "새 기능".into(), url: own, size: 42, sha256: "ABC".into() });
-        assert_eq!(parse_release(&data("v1.2.3", "https://evil.example/x.zip")).unwrap().url, "");
-        assert!(parse_release(&data("1.2", "")).is_none());
-        let mut draft = data("v1.2.3", "");
-        draft["prerelease"] = json!(true);
-        assert!(parse_release(&draft).is_none());
+        assert_eq!(parse_release(&data("1.2.3", "x.zip")).unwrap().url, "");
+        for bad in ["1.2", "1.2.3/../../x", ""] {
+            assert!(parse_release(&data(bad, ASSET)).is_none());
+        }
         assert!(parse_version("v0.10.0") > parse_version("0.9.9"));
         assert_eq!(parse_version(" v1.2.3 "), Some((1, 2, 3)));
         assert_eq!(parse_version("v1.2.3-rc1"), None);
