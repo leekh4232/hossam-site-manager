@@ -155,9 +155,14 @@ bool Backend::frozen() {
     return qEnvironmentVariable("HSM_EXE").isEmpty() && QFileInfo(hsmPath()).isExecutable();
 }
 
-QJsonValue Backend::post(const QString &name, const QJsonObject &args, int timeout) {
-    QFile tokenFile(dataDir() + "/token");
-    QByteArray token = tokenFile.open(QIODevice::ReadOnly) ? tokenFile.readAll() : QByteArray();
+namespace {
+// 관리자를 부른 토큰이 틀림
+struct Unauthorized {};
+
+QJsonValue postOnce(const QString &name, const QJsonObject &args, int timeout) {
+    QFile tokenFile(Backend::dataDir() + "/token");
+    // 깨진 토큰의 줄바꿈이 머리글을 끊지 않게 첫 줄만 씀
+    QByteArray token = tokenFile.open(QIODevice::ReadOnly) ? tokenFile.readLine().trimmed() : QByteArray();
     QTcpSocket sock;
     sock.connectToHost(QStringLiteral("127.0.0.1"), port());
     // 방화벽 설정에 따라 닫힌 포트가 거절 대신 시간 초과로 끝나기도 함. 둘 다 꺼진 것으로 봄
@@ -207,8 +212,7 @@ QJsonValue Backend::post(const QString &name, const QJsonObject &args, int timeo
         throw HsmError(QStringLiteral("포트 %1 를 다른 프로그램이 쓰고 있음").arg(port()));
     QJsonValue value = doc.isArray() ? QJsonValue(doc.array()) : QJsonValue(doc.object());
     if (status == 401)
-        throw HsmError(QStringLiteral("포트 %1 을(를) 다른 사용자나 다른 데이터 폴더의 관리자가 쓰고 있습니다. %2 에 {\"port\": %3} 처럼 다른 포트를 적고 앱을 다시 열어 주세요.")
-                           .arg(port()).arg(QDir::toNativeSeparators(dataDir() + "/config.json")).arg(port() < 65000 ? port() + 10 : 4480));
+        throw Unauthorized();
     if (status != 200)
         throw HsmError(doc.object().value("error").toString());
     if (name == "get" && value.isObject()) {
@@ -218,13 +222,32 @@ QJsonValue Backend::post(const QString &name, const QJsonObject &args, int timeo
     }
     return value;
 }
+}
+
+QJsonValue Backend::post(const QString &name, const QJsonObject &args, int timeout) {
+    try {
+        try {
+            return postOnce(name, args, timeout);
+        } catch (const Unauthorized &) {
+            return postOnce(name, args, timeout);  // 토큰 파일이 깨져 있었으면 관리자가 되돌려 둠
+        }
+    } catch (const Unauthorized &) {
+        throw HsmError(QStringLiteral("포트 %1 을(를) 다른 사용자나 다른 데이터 폴더의 관리자가 쓰고 있습니다. %2 에 {\"port\": %3} 처럼 다른 포트를 적고 앱을 다시 열어 주세요.")
+                           .arg(port()).arg(QDir::toNativeSeparators(dataDir() + "/config.json")).arg(port() < 65000 ? port() + 10 : 4480));
+    }
+}
 
 bool Backend::isUp() {
     try {
-        post("list");
+        post("ping");
         return true;
     } catch (const ConnectionError &) {
         return false;
+    } catch (const HsmError &e) {
+        // ping 을 모르는 0.12.2 까지의 관리자가 떠 있음(업데이트 직후)
+        if (QString::fromUtf8(e.what()).startsWith(QStringLiteral("없는 명령")))
+            return true;
+        throw;
     }
 }
 
@@ -353,6 +376,10 @@ void Backend::updateInstall(const QString &path) {
 
 void Backend::updateSkip(const QString &version) {
     post("update_skip", {{"version", version}});
+}
+
+QString Backend::notice() {
+    return post("notice").toObject().value("text").toString();
 }
 
 QString Backend::updateError() {

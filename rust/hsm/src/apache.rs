@@ -16,12 +16,31 @@ use crate::httpdconf::{Conf, decode, encode, py_repr, py_space, quote, replace_e
 use crate::sites::{Site, State};
 use crate::util::{self, HsmError, Result, WIN};
 
-const HEADER_VHOSTS: &str = "# Hossam Site Manager 로 추가한 가상 호스트\n";
+/// hsm-vhosts.conf 의 가상 호스트에 숨김 규칙을 넣었다는 표시. 이 줄이 있으면 다시 넣지 않아, 사용자가 손으로 고치거나 지운 규칙을 지킴
+const HIDE_MARK: &str = "# hsm: 가상 호스트마다 점으로 시작하는 파일과 폴더를 막는 규칙을 넣음";
+/// 점으로 시작하는 파일과 폴더(.env, .git 등)를 주소로 막음. /.well-known 은 엶.
+/// \x 로 적은 것은 이름에 끼어도 맥의 HFS+ 디스크가 없는 셈 치는 글자
+const HIDE_RULE: &str = r#"    <LocationMatch "(?i)/(?:\xE2\x80[\x8C-\x8F\xAA-\xAE]|\xE2\x81[\xAA-\xAF]|\xEF\xBB\xBF)*\.(?!well-known(?:/|$))">
+        Require all denied
+    </LocationMatch>"#;
+/// Windows 의 짧은 이름(8.3). .git 은 GIT~1 로도 열림
+const HIDE_SHORT_NAMES: &str = r#"
+    <LocationMatch "/[^/.]{1,6}~[0-9]+(?:\.[^/]{0,3})?[. ]*(?:/|$)">
+        Require all denied
+    </LocationMatch>"#;
 const INCLUDE_NOTE: &str = "# Hossam Site Manager 가 만든 가상 호스트와 PHP 사이트";
 
 /// 설정 파일을 고치는 일은 한 번에 하나만. php.rs 도 같은 잠금을 씀(Python 의 apache._lock).
 /// Python 은 RLock 이지만 여기서는 바깥 입구(op_*, apply_sites, php 의 op_*)에서만 잡고 안쪽 함수는 잡지 않음
 static LOCK: Mutex<()> = Mutex::new(());
+
+fn hide_rules() -> String {
+    format!("{HIDE_RULE}{}", if WIN { HIDE_SHORT_NAMES } else { "" })
+}
+
+fn vhosts_header() -> String {
+    format!("# Hossam Site Manager 로 추가한 가상 호스트\n{HIDE_MARK}\n")
+}
 
 pub(crate) fn lock() -> MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
@@ -432,16 +451,38 @@ fn read_pid(pid_file: &str) -> Option<u32> {
 fn running_at(pid_file: &str) -> bool {
     let Some(pid) = read_pid(pid_file) else { return false };
     // 강제로 꺼지면 PID 파일이 남고, 그 번호를 다른 프로그램이 받을 수 있음
-    #[cfg(windows)]
-    if let Some(exe) = crate::proc::image(pid) {
-        return is_our_exe(&exe);
+    match crate::proc::image(pid) {
+        Some(exe) => is_our_exe(&exe),
+        // Windows 의 서비스는 권한이 없어 실행 파일을 읽지 못할 수 있음
+        None => WIN && crate::proc::is_alive(pid),
     }
-    crate::proc::is_alive(pid)
 }
 
-#[cfg(windows)]
 fn is_our_exe(path: &str) -> bool {
-    binary().is_ok_and(|exe| same(&resolve(path), &resolve(&exe)))
+    // Homebrew 가 Apache 를 올린 뒤에도 옛 판이 돌고 있을 수 있어 판 번호의 폴더는 견주지 않음
+    let id = |p: &str| match resolve(p).split_once("/Cellar/") {
+        Some((home, rest)) => format!("{home}/{}/{}", rest.split('/').next().unwrap_or(""), file_name(rest)),
+        None => resolve(p),
+    };
+    binary().is_ok_and(|exe| same(&id(path), &id(&exe)))
+}
+
+/// PID 파일의 프로세스가 이 Apache 일 때만 그 번호. 신호를 보내기 직전에 부름
+fn our_pid() -> Result<u32> {
+    let pid = read_pid(&pid_file()??).filter(|&pid| crate::proc::image(pid).is_some_and(|exe| is_our_exe(&exe)));
+    pid.ok_or_else(|| HsmError(format!("PID 파일의 프로세스가 이 Apache({})인지 확인하지 못함", binary().unwrap_or_default())))
+}
+
+/// 강제로 꺼진 Apache 가 남긴 PID 파일을 지움. 그 번호를 다른 프로그램이 받았으면 httpd 가 이미 켜진 줄 알고 뜨지 않음
+#[cfg(not(windows))]
+fn drop_stale_pid() -> Result<()> {
+    if let Ok(path) = pid_file()?
+        && read_pid(&path).is_some()
+        && !running_at(&path)
+    {
+        let _ = std::fs::remove_file(path);
+    }
+    Ok(())
 }
 
 pub(crate) fn running() -> Result<bool> {
@@ -461,6 +502,10 @@ fn brew() -> Result<Option<String>> {
 }
 
 fn command(action: &str) -> Result<()> {
+    #[cfg(not(windows))]
+    if action == "start" {
+        drop_stale_pid()?;
+    }
     let (code, out) = match brew()? {
         Some(b) => run(&[&b, "services", action, "httpd"], 60.0),
         None => signal(action)?,
@@ -471,9 +516,17 @@ fn command(action: &str) -> Result<()> {
     Ok(())
 }
 
+/// httpd -k 는 PID 파일의 번호를 확인하지 않고 신호를 보내므로, 켤 때 말고는 직접 확인하고 보냄
 #[cfg(not(windows))]
 fn signal(action: &str) -> Result<(i32, String)> {
-    httpd(&["-k", action])
+    if action == "start" {
+        return httpd(&["-k", action]);
+    }
+    let sig = if action == "stop" { libc::SIGTERM } else { libc::SIGUSR1 }; // SIGUSR1: 접속을 끊지 않고 다시 읽음
+    if unsafe { libc::kill(our_pid()? as i32, sig) } != 0 {
+        return Ok((1, std::io::Error::last_os_error().to_string()));
+    }
+    Ok((0, String::new()))
 }
 
 /// httpd -k 는 서비스로 등록한 Apache 에만 들음. 압축만 푼 Apache 는 직접 띄우고, 끄기와 다시 읽기는
@@ -486,8 +539,7 @@ fn signal(action: &str) -> Result<(i32, String)> {
     if action == "start" {
         start_directly()?;
     } else {
-        let pid = read_pid(&pid_file()??).filter(|&pid| crate::proc::image(pid).is_some_and(|exe| is_our_exe(&exe)));
-        let Some(pid) = pid else { crate::bail!("PID 파일의 프로세스가 이 Apache({})인지 확인하지 못함", binary()?) };
+        let pid = our_pid()?;
         let event = if action == "stop" { "shutdown" } else { "restart" };
         crate::proc::set_event(&format!("ap{pid}_{event}"))?;
     }
@@ -709,6 +761,7 @@ fn sites_text(sites: &[Site]) -> Result<String> {
         let log = app_log(&s.id);
         std::fs::create_dir_all(parent(&log))?;
         let log = quote(&slash(&log))?;
+        let hide = hide_rules();
         let mut block = format!(
             r#"
 Listen 127.0.0.1:{port}
@@ -728,9 +781,10 @@ Listen 127.0.0.1:{port}
     <FilesMatch "^\.">
         Require all denied
     </FilesMatch>
-    <DirectoryMatch "/\.git(/|$)">
+    <DirectoryMatch "(?i)/\.git(/|$)">
         Require all denied
     </DirectoryMatch>
+{hide}
     <IfModule setenvif_module>
         SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on
     </IfModule>
@@ -772,6 +826,26 @@ pub fn apply_sites(sites: &[Site]) -> Result<()> {
     let mut new = main_with_include()?;
     new.push((conf, text));
     commit_locked(new)
+}
+
+/// 숨김 규칙이 없던 판에서 만든 가상 호스트에 규칙을 한 번 넣음. 사용자의 설정 파일에 있는 가상 호스트는 두고, manager 가 켜질 때 부름
+pub fn hide_in_vhosts() -> Result<()> {
+    let _g = lock();
+    let path = vhosts_conf();
+    if !exists(&path) {
+        return Ok(());
+    }
+    let mut c = Conf::new(&read(&path)?);
+    if c.lines.iter().any(|l| l.trim_end() == HIDE_MARK) {
+        return Ok(());
+    }
+    for n in c.find("VirtualHost", None).into_iter().rev() {
+        if !is_default(&c, n) && !c.block(n)?.contains(HIDE_RULE) {
+            c.insert(n, &hide_rules())?;
+        }
+    }
+    c.append(HIDE_MARK);
+    commit_locked(vec![(path, c.text())])
 }
 
 /// PHP 사이트의 상태와 문제 글. manager 의 목록이 부름
@@ -1023,7 +1097,7 @@ fn listen_number(c: &Conf, n: usize) -> Result<u64> {
 /// 가상 호스트가 쓰는 포트를 열고, 안 쓰게 된 우리 포트를 닫음. 이미 열던 기본 사이트가 가려지지 않게 함
 fn tidy_ports(texts: &mut Texts, before: &BTreeSet<u64>) -> Result<()> {
     let vconf = vhosts_conf();
-    let oi = setdefault(texts, &vconf, || Conf::new(HEADER_VHOSTS));
+    let oi = setdefault(texts, &vconf, || Conf::new(&vhosts_header()));
     let conf = conf_file()?;
     let Some(mi) = index_of(texts, &conf) else { crate::bail!("{conf}") };
     {
@@ -1202,9 +1276,9 @@ fn op_vhost(args: &Map<String, Value>) -> Result<Value> {
         let old = c.first("DocumentRoot", Some(n));
         (ci, n, old)
     } else {
-        let ci = setdefault(&mut texts, &vhosts_conf(), || Conf::new(HEADER_VHOSTS));
+        let ci = setdefault(&mut texts, &vhosts_conf(), || Conf::new(&vhosts_header()));
         let c = &mut texts[ci].1;
-        c.append(&format!("\n<VirtualHost *:{port}>\n</VirtualHost>"));
+        c.append(&format!("\n<VirtualHost *:{port}>\n{}\n</VirtualHost>", hide_rules()));
         let n = *c.find("VirtualHost", None).last().unwrap_or(&0);
         (ci, n, None)
     };

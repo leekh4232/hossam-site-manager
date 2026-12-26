@@ -127,6 +127,7 @@ private Q_SLOTS:
     void init() {
         fake = std::make_unique<Fake>();
         fake->answers["list"] = QJsonObject{{"sites", QJsonArray{site("blog", "running")}}};
+        fake->answers["ping"] = QJsonObject{};
         QFile f(data.filePath("config.json"));
         QVERIFY(f.open(QIODevice::WriteOnly));
         f.write(QJsonDocument(QJsonObject{{"port", fake->serverPort()}}).toJson());

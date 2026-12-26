@@ -92,6 +92,7 @@ public:
     static void updateCancel();                          // update_cancel
     static void updateInstall(const QString &path);      // update_install. 답한 뒤 관리자가 끝나므로 창도 곧바로 끝냄
     static void updateSkip(const QString &version);      // update_skip
+    static QString notice();                             // notice. 사용자에게 알릴 글. 읽으면 지움
     static QString updateError();                        // update_error. 읽으면 지움
     static void trayShow();                              // tray_show. 내려간 트레이 아이콘을 다시 띄움
 };

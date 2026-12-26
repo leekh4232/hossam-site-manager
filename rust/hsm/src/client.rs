@@ -49,8 +49,30 @@ pub fn post(name: &str, args: &Map<String, Value>) -> std::result::Result<Value,
 }
 
 pub fn post_wait(name: &str, args: &Map<String, Value>, wait: Duration) -> std::result::Result<Value, Fail> {
+    let mut answer = post_once(name, args, wait)?;
+    if answer.0 == 401 {
+        // 토큰 파일이 깨져 있었으면 관리자가 되돌려 두므로 한 번 더 부름
+        answer = post_once(name, args, wait)?;
+    }
+    match answer {
+        (200, value) => Ok(value),
+        (401, _) => {
+            let port = util::config().port;
+            Err(Fail::Error(HsmError(format!(
+                "포트 {port} 를 다른 사용자나 다른 데이터 폴더의 관리자가 쓰고 있음. {} 에 다른 포트를 적고 다시 열어 주세요. 예: {{\"port\": {}}}",
+                paths::config().display(),
+                // 윈도우는 관리자 포트의 다음 번호도 씀
+                if port < 65000 { port + 10 } else { util::DEFAULT_PORT }
+            ))))
+        }
+        (_, value) => Err(Fail::Error(HsmError(value.get("error").and_then(Value::as_str).unwrap_or("").to_string()))),
+    }
+}
+
+fn post_once(name: &str, args: &Map<String, Value>, wait: Duration) -> std::result::Result<(u16, Value), Fail> {
     let port = util::config().port;
     let token = std::fs::read_to_string(paths::token()).unwrap_or_default();
+    let token = token.lines().next().unwrap_or_default(); // 깨진 토큰의 줄바꿈이 머리글을 끊지 않게 함
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     // 방화벽 설정에 따라 닫힌 포트가 거절 대신 시간 초과로 끝나기도 함. 둘 다 꺼진 것으로 봄
     let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_secs(5)) {
@@ -90,25 +112,15 @@ pub fn post_wait(name: &str, args: &Map<String, Value>, wait: Duration) -> std::
     let Ok(value) = serde_json::from_slice::<Value>(body) else {
         return Err(Fail::Error(HsmError(format!("포트 {port} 를 다른 프로그램이 쓰고 있음"))));
     };
-    if status == 401 {
-        return Err(Fail::Error(HsmError(format!(
-            "포트 {port} 를 다른 사용자나 다른 데이터 폴더의 관리자가 쓰고 있음. {} 에 다른 포트를 적고 다시 열어 주세요. 예: {{\"port\": {}}}",
-            paths::config().display(),
-            // 윈도우는 관리자 포트의 다음 번호도 씀
-            if port < 65000 { port + 10 } else { util::DEFAULT_PORT }
-        ))));
-    }
-    if status != 200 {
-        let msg = value.get("error").and_then(Value::as_str).unwrap_or("").to_string();
-        return Err(Fail::Error(HsmError(msg)));
-    }
-    Ok(value)
+    Ok((status, value))
 }
 
 /// 꺼져 있으면 false. 포트를 다른 프로그램이 쓰면 오류
 pub fn is_up() -> Result<bool> {
-    match post("list", &Map::new()) {
+    match post("ping", &Map::new()) {
         Ok(_) => Ok(true),
+        // ping 을 모르는 0.12.2 까지의 관리자가 떠 있음(업데이트 직후)
+        Err(Fail::Error(e)) if e.0.starts_with("없는 명령") => Ok(true),
         Err(Fail::Down(_)) => Ok(false),
         Err(Fail::Error(e)) => Err(e),
     }
@@ -184,8 +196,8 @@ pub fn start_up() -> Result<()> {
     if crate::autostart::enabled() {
         crate::autostart::boot()?;
     } else {
-        std::fs::create_dir_all(paths::logs())?;
-        let log = std::fs::OpenOptions::new().create(true).append(true).open(paths::manager_log())?;
+        std::fs::create_dir_all(paths::logs()).map_err(util::cannot_write)?;
+        let log = std::fs::OpenOptions::new().create(true).append(true).open(paths::manager_log()).map_err(util::cannot_write)?;
         let cmd = command(&["run"]);
         let mut c = Command::new(&cmd[0]);
         c.args(&cmd[1..]).current_dir(util::data()).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);

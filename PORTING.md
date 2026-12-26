@@ -252,7 +252,7 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 
 - 주소: `http://127.0.0.1:<port>/<명령>`. `port` 는 `<데이터 폴더>/config.json` 의 `port`, 없으면 4480
 - 방식: `POST` 만. 본문은 JSON 객체(비면 `{}`), 1,000,000 바이트까지
-- 인증: `Authorization: Bearer <데이터 폴더/token 의 내용>`. 토큰은 관리자가 처음 뜰 때 64자 16진수로 만들고 현재 사용자만 읽음(0600)
+- 인증: `Authorization: Bearer <데이터 폴더/token 의 내용>`. 토큰은 관리자가 처음 뜰 때 64자 16진수로 만들고 현재 사용자만 읽음(0600). 파일이 깨졌으면 새로 만들고, 떠 있는 동안 파일이 달라졌으면 401 로 답하면서 되돌려 두므로 부르는 쪽이 한 번 더 부름
 - 답: 언제나 JSON, `Connection: close`
   - 200: 결과
   - 400: `{"error": "사용자에게 보일 글"}`
@@ -327,7 +327,7 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 
 | 창의 동작 | 경로 | 인자 | 답 |
 |---|---|---|---|
-| 목록(2초마다) | `list` | `{}` | `{version, sites: [사이트 보기], apache: null 또는 {running, vhosts, …}, autostart: bool}`. `autostart` 는 트레이에서 바꾼 자동 시작을 창의 체크 상자가 따라가게 함 |
+| 목록(2초마다) | `list` | `{}` | `{version, sites: [사이트 보기], apache: null 또는 {running, vhosts, …}, autostart: bool, notice: null 또는 글}`. `autostart` 는 트레이에서 바꾼 자동 시작을 창의 체크 상자가 따라가게 함 |
 | 편집 화면 열기 | `get` | `{id}` | 사이트 보기 + `vars`(값까지, sites.json 에 적힌 차례) |
 | 사이트 추가·저장 | `add`·`update` | 사이트 항목 | 사이트 보기 |
 | 사이트 지우기 | `remove` | `{id}` | `{removed}` |
@@ -370,6 +370,8 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 | `php._FLAG`, `php.SETTINGS` | **`php_schema`** | `{}` | `{settings: [{name, label, default, pattern}], flag: "On\|Off"}`. 창이 입력 검사와 이름표에 씀 |
 | `update.find_update(version, manual)` | **`update_check`** | `{manual: bool}` | `{release: null 또는 {version, notes, url, size, sha256}}` |
 | `update.skip(version)` | **`update_skip`** | `{version}` | `{}` |
+| 없음 | **`ping`** | `{}` | `{}`. 떠 있는지만 봄. 사이트 목록을 읽지 못해도 답함(0.12.3부터) |
+| 없음 | **`notice`** | `{}` | `{text: null 또는 알릴 글}`. 읽으면 지움. `list` 의 `notice` 는 지우지 않음 |
 | `update.take_error()` | **`update_error`** | `{}` | `{error: ""}` 또는 실패 글. 읽으면 지움 |
 | `update.install_target()` | **`update_check`** 의 답에 `target`(바꿀 수 있으면 경로, 아니면 null) 추가 | - | - |
 | `update.download(release, progress, cancelled)` | **`update_download`** 로 시작, **`update_job`** 으로 1초마다 진행, **`update_cancel`** 로 취소 | `{version}` | `update_job`: `{running, percent, ok: null\|bool, error, path}` |
@@ -477,7 +479,9 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 
 - 윈도우의 Apache 와 PHP(0.12.2부터): 서비스로 등록하지 않은 Apache 는 `httpd.exe` 를 직접 띄우고, 끄기와 다시 읽기는 PID 와 실행 파일을 확인한 프로세스에 이벤트(`apPID_shutdown`, `apPID_restart`)로 알림. PHP 를 연결할 때 `PHPIniDir` 과 `extension_dir` 의 절대 경로도 적음
 - 「정한 것」의 「그대로 두는 차이」와 아래
-- `sites.json` 을 읽지 못하면 사이트 명령을 모두 그 까닭으로 거절함(Python 은 빈 목록으로 시작해, 사이트를 하나 더하면 망가진 파일을 덮어씀)
+- `sites.json` 이 깨졌으면 원본을 `sites.json.broken-<시각>` 으로 남기고 `sites.json.bak`(저장할 때마다 남기는 사본)에서 되살린 뒤 알림(0.12.3부터). 권한 등으로 읽지 못하면 사이트 명령을 모두 그 까닭으로 거절함(Python 은 빈 목록으로 시작해, 사이트를 하나 더하면 망가진 파일을 덮어씀)
+- 점으로 시작하는 파일과 폴더를 막는 규칙(0.12.3부터): 정적·PHP 는 `/.well-known` 말고 모두, 앱은 `.env*`·`.git`·`.DS_Store` 를 Caddy 의 `path_regexp` 로 막음(`caddy.rs` `hidden`). hsm-sites.conf 와 hsm-vhosts.conf 의 가상 호스트에는 `LocationMatch` 를 넣어 Python 판의 파일과 다름. 옛 hsm-vhosts.conf 에는 관리자가 켜질 때 한 번 넣음(`apache.rs` `hide_in_vhosts`)
+- 맥의 Apache 신호(0.12.3부터): `httpd -k` 대신 PID 의 실행 파일을 확인하고 직접 보냄
 - `hsm`(인자 없음): 묶음 밖 빌드면 「관리 창 실행 파일이 없음」 오류(Python 은 소스에서 창을 띄움)
 - 「앱 종료」 뒤 트레이를 다시 보이려면 관리 창을 열어야 함(Python 판은 트레이 앱을 다시 실행)
 - Apache·PHP 파일을 읽고 쓰다 난 OS 오류: Python 은 500 「관리자 오류: [Errno …]」, Rust 는 400 과 Rust 의 오류 글

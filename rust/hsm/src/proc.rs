@@ -71,6 +71,21 @@ pub fn image(pid: u32) -> Option<String> {
     }
 }
 
+/// 프로세스의 실행 파일 경로. 도는 동안 파일이 지워졌으면(Homebrew 업그레이드) ps 가 아는 처음 경로
+#[cfg(unix)]
+pub fn image(pid: u32) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut name = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        let n = unsafe { libc::proc_pidpath(pid as i32, name.as_mut_ptr().cast(), name.len() as u32) };
+        if n > 0 {
+            return Some(String::from_utf8_lossy(&name[..n as usize]).into_owned());
+        }
+    }
+    let (code, out) = util::run(&["/bin/ps", "-o", "comm=", "-p", &pid.to_string()], None, &[("LC_ALL", "en_US.UTF-8")], 30.0, None);
+    (code == 0).then(|| out.trim().to_string()).filter(|p| !p.is_empty())
+}
+
 /// 다른 프로세스가 기다리는 이름 있는 이벤트를 켬
 #[cfg(windows)]
 pub fn set_event(name: &str) -> std::io::Result<()> {
