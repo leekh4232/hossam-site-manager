@@ -138,7 +138,16 @@ fn op_certs() -> Result<Value> {
 
 /// 링크나 대소문자가 달라도 같은 파일인지
 fn same_file(a: &str, b: &str) -> bool {
-    a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+    if a == b {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        matches!((std::fs::metadata(a), std::fs::metadata(b)), (Ok(x), Ok(y)) if (x.dev(), x.ino()) == (y.dev(), y.ino()))
+    }
+    #[cfg(not(unix))]
+    matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 /// 사이트와 가상 호스트의 보기에 적힌 인증서·키·CA 경로
@@ -306,7 +315,7 @@ fn op_ca_add(args: &Map<String, Value>) -> Result<Value> {
     let cert = abs_path(args, "cert", "CA 인증서 파일을")?.to_string_lossy().into_owned();
     let key = abs_path(args, "key", "CA 키 파일을")?.to_string_lossy().into_owned();
     let mut store = read()?;
-    if store.cas.iter().any(|e| e.cert == cert) {
+    if store.cas.iter().any(|e| same_file(&e.cert, &cert)) {
         crate::bail!("이미 등록한 CA: {cert}");
     }
     issue::load_ca(&cert, &key)?;
@@ -359,7 +368,11 @@ fn expand(given: &[Value]) -> Result<Vec<String>> {
 fn op_cert_issue(args: &Map<String, Value>) -> Result<Value> {
     let name = file_name(args)?;
     let dir = abs_path(args, "dir", "저장 폴더를")?;
-    let hosts = expand(args.get("hosts").and_then(Value::as_array).map_or(&[], Vec::as_slice))?;
+    // 명령줄에서는 배열 대신 hosts=localhost,192.168.0.5 처럼 글자로 적기 쉬움
+    let hosts = match args.get("hosts") {
+        Some(Value::String(s)) => expand(&s.split([',', ' ']).map(Value::from).collect::<Vec<_>>()),
+        v => expand(v.and_then(Value::as_array).map_or(&[], Vec::as_slice)),
+    }?;
     let days = match args.get("days") {
         None | Some(Value::Null) => issue::MAX_DAYS,
         Some(v) => v.as_i64().filter(|d| (1..=issue::MAX_DAYS).contains(d)).ok_or_else(|| HsmError(format!("유효 기간은 1~{}일(macOS 가 더 긴 인증서를 거부함)", issue::MAX_DAYS)))?,
@@ -378,14 +391,16 @@ fn op_cert_issue(args: &Map<String, Value>) -> Result<Value> {
     if flag(args, "replace")? == Some(true) {
         let (cert, key) = pair(&dir, name);
         let (cert, key) = (cert.to_string_lossy().into_owned(), key.to_string_lossy().into_owned());
-        for e in store.cas.iter().chain(store.certs.iter().filter(|e| e.cert != cert)) {
+        // 등록할 때와 대소문자나 링크가 다르게 적은 경로일 수 있어 파일로 견줌. 옮긴 뒤에는 견줄 수 없어 먼저 골라 둠
+        let (old, others): (Vec<Entry>, Vec<Entry>) = store.certs.iter().cloned().partition(|e| same_file(&e.cert, &cert));
+        for e in store.cas.iter().chain(&others) {
             if e.has(&cert) || e.has(&key) {
                 crate::bail!("목록의 다른 CA 나 인증서({})가 쓰는 파일이라 바꾸지 않음. 다른 이름이나 폴더를 씀", e.cert);
             }
         }
         using = users(|v| refs(v).any(|r| same_file(r, &cert)))?;
         trashed = trash_files(&[&cert, &key])?;
-        store.certs.retain(|e| e.cert != cert);
+        store.certs.retain(|e| !old.iter().any(|o| o.cert == e.cert));
     }
     let mut out = save(&dir, name, &made, Some(ca.cert.clone()), store)?;
     let applied = (|| {
@@ -533,6 +548,19 @@ pub fn call(name: &str, args: &Map<String, Value>) -> Option<Result<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 대소문자를 가리지 않는 디스크에서 다르게 적은 경로도 같은 파일로 봄(S26)
+    #[test]
+    fn same_file_by_content_place() {
+        let dir = std::env::temp_dir().join(format!("hsm-same-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        std::fs::write(p("Site.crt"), "x").unwrap();
+        std::fs::write(p("other.crt"), "x").unwrap();
+        assert_eq!(same_file(&p("Site.crt"), &p("site.crt")), std::fs::metadata(p("site.crt")).is_ok());
+        assert!(!same_file(&p("Site.crt"), &p("other.crt")) && !same_file(&p("no1"), &p("no2")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn expands_and_compacts_ranges() {

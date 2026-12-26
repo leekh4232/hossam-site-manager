@@ -121,18 +121,22 @@ fn command_of(s: &Value) -> Vec<String> {
     std::iter::once(first.to_string()).chain(args.iter().map(|a| a.as_str().map(str::to_string).unwrap_or_else(|| a.to_string()))).collect()
 }
 
+/// Claude Code 설정에 적힌 hsm 등록 원문
+fn claude_entry() -> std::result::Result<Option<Value>, String> {
+    let text = match std::fs::read_to_string(claude_config()) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let data: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    Ok(data.get("mcpServers").and_then(|m| m.get(NAME)).filter(|s| s.as_object().is_some_and(|o| !o.is_empty())).cloned())
+}
+
 /// 사용자 범위에 이미 등록된 hsm 의 명령. 읽기만 함
 fn registered(t: &Target, path: &[String]) -> std::result::Result<Option<Vec<String>>, String> {
     if t.key == "claude" {
         // claude mcp get 은 서버를 띄워 확인하느라 느려서 설정 파일을 읽음
-        let text = match std::fs::read_to_string(claude_config()) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.to_string()),
-        };
-        let data: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        let s = data.get("mcpServers").and_then(|m| m.get(NAME)).filter(|s| s.as_object().is_some_and(|o| !o.is_empty()));
-        return Ok(s.map(command_of));
+        return Ok(claude_entry()?.as_ref().map(command_of));
     }
     let exe = t.exe.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let (code, out) = run_tool(&[exe, "mcp".into(), "get".into(), NAME.into(), "--json".into()], path);
@@ -186,13 +190,25 @@ pub fn first_line(text: &str) -> String {
     text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("알 수 없는 오류").to_string()
 }
 
-/// 성공하면 빈 글, 실패하면 오류 원문 한 줄
+/// 성공하면 빈 글, 실패하면 오류 원문 한 줄.
+/// claude 는 옛 등록을 지운 뒤에야 새로 넣을 수 있어, 넣지 못하면 지운 등록을 원문대로 되돌림
 pub fn register(t: &Target, command: &[String], path: &[String]) -> String {
-    for cmd in add_commands(t, command, t.current.is_some()) {
-        let (code, out) = run_tool(&cmd, path);
-        if code != 0 {
-            return first_line(&out);
+    if t.current.as_deref() == Some(command) {
+        return String::new();
+    }
+    let old = if t.key == "claude" { claude_entry().ok().flatten() } else { None };
+    for (i, cmd) in add_commands(t, command, t.current.is_some()).iter().enumerate() {
+        let (code, out) = run_tool(cmd, path);
+        if code == 0 {
+            continue;
         }
+        let why = first_line(&out);
+        let Some(old) = old.filter(|_| i > 0) else { return why };
+        let back = [&cmd[0], "mcp", "add-json", "--scope", "user", NAME, &old.to_string()].map(str::to_string);
+        return match run_tool(&back, path).0 {
+            0 => format!("{why} (기존 등록은 그대로 둠)"),
+            _ => format!("{why} (기존 등록도 지워짐. 이전 명령: {})", command_of(&old).join(" ")),
+        };
     }
     String::new()
 }
@@ -233,6 +249,27 @@ pub fn call(name: &str, args: &Map<String, Value>) -> Option<Result<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 새 등록이 실패하면 지운 등록을 원문(env 포함)대로 되돌림(S31)
+    #[cfg(unix)]
+    #[test]
+    fn failed_register_restores_old() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("hsm-mcp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".claude.json"), r#"{"mcpServers":{"hsm":{"type":"stdio","command":"/old/hsm","args":["mcp"],"env":{"A":"1"}}}}"#).unwrap();
+        let exe = dir.join("claude");
+        std::fs::write(&exe, format!("#!/bin/sh\nprintf '%s|' \"$@\" >> '{0}/calls'\necho >> '{0}/calls'\n[ \"$2\" = add ] && {{ echo 네트워크 오류; exit 1; }}\nexit 0\n", dir.display())).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // 이 시험만 이 환경 변수를 씀
+        unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", &dir) };
+        let t = Target { key: "claude", exe: Some(exe), current: Some(vec!["/old/hsm".into(), "mcp".into()]), error: String::new() };
+        assert_eq!(register(&t, &["/new/hsm".into(), "mcp".into()], &["/usr/bin".into(), "/bin".into()]), "네트워크 오류 (기존 등록은 그대로 둠)");
+        unsafe { std::env::remove_var("CLAUDE_CONFIG_DIR") };
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        assert!(calls.ends_with("mcp|add-json|--scope|user|hsm|{\"type\":\"stdio\",\"command\":\"/old/hsm\",\"args\":[\"mcp\"],\"env\":{\"A\":\"1\"}}|\n"), "{calls}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn add_commands_keep_spaced_path_as_one_argument() {

@@ -16,7 +16,7 @@ use crate::util::{self, Result, WIN};
 const SIZE: &str = r"-1|\d{1,9}[KMG]?";
 const COUNT: &str = r"\d{1,9}";
 const FLAG: &str = r"On|Off";
-const ZONE: &str = r"[A-Za-z_]+(/[A-Za-z_+-]+)*|";
+const ZONE: &str = r"[A-Za-z][A-Za-z0-9_]*(/[A-Za-z0-9_+-]+)*|";
 
 /// (이름, 설명, 기본값, 형식). 화면과 AI 도구가 함께 씀
 const SETTINGS: &[(&str, &str, &str, &str)] = &[
@@ -41,8 +41,25 @@ $r["values"] = (object)$v; echo "\n@@", json_encode($r, JSON_INVALID_UTF8_SUBSTI
 
 const ZEND: &[&str] = &["xdebug", "opcache"];
 
+/// 확장을 켜는 줄: 들여쓰기, 꺼 둔 표시(;), 지시어, 값(따옴표 안이면 빈칸도 됨), 줄 끝의 주석
 fn line_re() -> Regex {
-    Regex::new(r#"(?m)^(\s*)(;?)\s*((?:zend_)?extension)\s*=\s*"?([^"\s;]+)"?\s*$"#).unwrap()
+    Regex::new(r#"(?m)^([ \t]*)(;?)[ \t]*((?:zend_)?extension)[ \t]*=[ \t]*(?:"([^"\r\n]+)"|([^"\s;]+))([ \t]*(?:;[^\r\n]*)?\r?)$"#).unwrap()
+}
+
+fn ext_value<'a>(m: &regex_lite::Captures<'a>) -> &'a str {
+    m.get(4).or(m.get(5)).map_or("", |v| v.as_str())
+}
+
+/// [HOST=…]·[PATH=…] 절이 시작하는 자리. 그 뒤의 값은 그 주소나 폴더에만 쓰이고 extension 은 무시됨
+fn common_end(text: &str) -> usize {
+    Regex::new(r"(?mi)^[ \t]*\[(?:HOST|PATH)[ \t]*=").unwrap().find(text).map_or(text.len(), |m| m.start())
+}
+
+/// 모든 요청에 쓰이는 부분의 끝에 한 줄을 더함
+fn add_line(text: &str, line: &str) -> String {
+    let (common, rest) = text.split_at(common_end(text));
+    let gap = if rest.is_empty() { "" } else { "\n" };
+    format!("{}\n{line}\n{gap}{rest}", common.trim_end_matches(py_space)).trim_start_matches(py_space).to_string()
 }
 
 #[derive(Clone)]
@@ -230,8 +247,9 @@ fn ext_dirs(a: &Ask) -> Result<Vec<String>> {
     let mut all = vec![pyp(&text(a, "ext").unwrap_or_default()), build_dir(a)];
     for f in ini_files(a) {
         for m in line_re().captures_iter(&apache::read(&f)?) {
-            if Path::new(&m[4]).is_absolute() {
-                all.push(parent(&pyp(&m[4])));
+            let value = ext_value(&m);
+            if Path::new(value).is_absolute() {
+                all.push(parent(&pyp(value)));
             }
         }
     }
@@ -331,11 +349,17 @@ fn change(a: &Ask, new: Vec<(String, String)>) -> Result<()> {
 
 fn set_value(text: &str, key: &str, value: &str) -> String {
     let line = format!("{key} = {}", if value.is_empty() { "\"\"" } else { value });
-    let found = Regex::new(&format!(r"(?m)^[ \t]*{}[ \t]*=.*$", regex_lite::escape(key))).unwrap();
-    if found.is_match(text) {
-        return found.replace_all(text, |_: &regex_lite::Captures| line.clone()).into_owned();
+    // 값 뒤에 사용자가 적은 주석과, 특정 주소·폴더에만 쓰는 절의 값은 그대로 둠
+    let found = Regex::new(&format!(r#"(?m)^[ \t]*{}[ \t]*=[ \t]*(?:"[^"\r\n]*"|[^;"\r\n]*)([ \t]*;[^\r\n]*)?.*$"#, regex_lite::escape(key))).unwrap();
+    let (common, rest) = text.split_at(common_end(text));
+    if found.is_match(common) {
+        let common = found.replace_all(common, |m: &regex_lite::Captures| {
+            let note = m.get(1).map_or("", |c| c.as_str().trim());
+            if note.is_empty() { line.clone() } else { format!("{line} {note}") }
+        });
+        return format!("{common}{rest}");
     }
-    format!("{}\n{line}\n", text.trim_end_matches(py_space)).trim_start_matches(py_space).to_string()
+    add_line(text, &line)
 }
 
 fn full_dir(p: &str) -> bool {
@@ -438,17 +462,19 @@ fn toggle(a: &Ask, name: &str, on: bool) -> Result<Vec<(String, String)>> {
     let re = line_re();
     for f in ini_files(a) {
         let text = apache::read(&f)?;
-        let changed = re.replace_all(&text, |m: &regex_lite::Captures| {
-            if ext_name(&m[4]) != name || (on && done) {
+        let (common, rest) = text.split_at(common_end(&text));
+        let changed = re.replace_all(common, |m: &regex_lite::Captures| {
+            let value = ext_value(m);
+            if ext_name(value) != name || (on && done) {
                 return m[0].to_string();
             }
             done = true;
-            let plain = m[4].chars().all(|c| py_word(c) || matches!(c, '.' | '/' | '@' | ':' | '\\' | '-'));
-            let value = if plain { m[4].to_string() } else { format!("\"{}\"", &m[4]) };
-            format!("{}{}{}={value}", &m[1], if on { "" } else { ";" }, &m[3])
+            let plain = value.chars().all(|c| py_word(c) || matches!(c, '.' | '/' | '@' | ':' | '\\' | '-'));
+            let value = if plain { value.to_string() } else { format!("\"{value}\"") };
+            format!("{}{}{}={value}{}", &m[1], if on { "" } else { ";" }, &m[3], &m[6])
         });
-        if changed != text {
-            new.push((f, changed.into_owned()));
+        if changed != common {
+            new.push((f, format!("{changed}{rest}")));
         }
     }
     if on && !done {
@@ -461,8 +487,9 @@ fn toggle(a: &Ask, name: &str, on: bool) -> Result<Vec<(String, String)>> {
             Some(scan) => (join(&scan, &format!("ext-{name}.ini")), line),
             None => {
                 let path = ini_target(a);
-                let before = if exists(&path) { format!("{}\n", apache::read(&path)?.trim_end_matches(py_space)) } else { String::new() };
-                (path, before + &line)
+                let before = if exists(&path) { apache::read(&path)? } else { String::new() };
+                let text = add_line(&before, line.trim_end());
+                (path, text)
             }
         };
         match new.iter_mut().find(|(p, _)| *p == path) {
@@ -518,7 +545,15 @@ fn op_php_extension(args: &Map<String, Value>) -> Result<Value> {
     let Some(pecl) = pecl else { crate::bail!("pecl 을 찾지 못함. PHP 를 Homebrew 로 설치하면 함께 들어 있음") };
     *job() = Job { running: true, name: name.to_string(), ok: None, log: String::new() };
     let (name, action) = (name.to_string(), action.to_string());
-    std::thread::spawn(move || work(a, pecl, name, action));
+    std::thread::spawn(move || {
+        // 뜻밖의 오류로 끝나도 「설치 중」으로 남지 않게 함
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(a, pecl, name, action))).is_err() {
+            job_log("\n관리자 오류로 멈춤. manager.log 를 확인\n");
+        }
+        let mut j = job();
+        j.ok = Some(j.ok == Some(true));
+        j.running = false;
+    });
     drop(_g);
     Ok(json!({"job": job_value()}))
 }
@@ -630,7 +665,6 @@ fn work(a: Ask, pecl: String, name: String, action: String) {
             job_log(&format!("\n{e}\n"));
         }
     }
-    job().running = false;
 }
 
 /// 창이 입력 검사와 이름표에 씀(Python 판의 창은 php.SETTINGS, php._FLAG 를 직접 읽었음)
@@ -656,10 +690,32 @@ pub fn call(name: &str, args: &Map<String, Value>) -> Option<Result<Value>> {
 mod tests {
     use super::*;
 
+    /// 줄 끝 주석, 빈칸 든 경로, 주소별 절을 손으로 적은 그대로 두고 켜고 끔(S21 Q14)
+    #[test]
+    fn keeps_hand_written_lines() {
+        let dir = std::env::temp_dir().join(format!("hsm-ini-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ini = dir.join("php.ini").to_string_lossy().into_owned();
+        let mut a = Ask::new();
+        a.insert("ini".into(), json!(ini));
+        a.insert("ext".into(), json!(dir.to_string_lossy()));
+        let go = |name: &str, on: bool, text: &str| {
+            std::fs::write(&ini, text).unwrap();
+            toggle(&a, name, on).unwrap().into_iter().find(|(p, _)| p.ends_with("php.ini")).map(|(_, t)| t).unwrap_or_else(|| text.to_string())
+        };
+        assert_eq!(go("mbstring", true, ";extension=mbstring ; 한글용\n\n\n; 끝\n"), "extension=mbstring ; 한글용\n\n\n; 끝\n");
+        assert_eq!(go("mbstring", false, "a=1\r\nextension=mbstring ; 한글용\r\nb=2\r\n"), "a=1\r\n;extension=mbstring ; 한글용\r\nb=2\r\n");
+        assert_eq!(go("x", false, "extension=\"C:/Program Files/php/ext/php_x.dll\"\n"), ";extension=\"C:/Program Files/php/ext/php_x.dll\"\n");
+        assert_eq!(go("gd", true, "a=1\n[HOST=a.test]\nmemory_limit=1M\n"), "a=1\nextension=gd\n\n[HOST=a.test]\nmemory_limit=1M\n");
+        assert_eq!(set_value("memory_limit = 1M ; 수업용\n[PATH=/w]\nmemory_limit=9M\n", "memory_limit", "2M"), "memory_limit = 2M ; 수업용\n[PATH=/w]\nmemory_limit=9M\n");
+        assert_eq!(set_value("[HOST=a.test]\nmemory_limit=9M\n", "memory_limit", "2M"), "memory_limit = 2M\n\n[HOST=a.test]\nmemory_limit=9M\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn values_and_patterns() {
         assert!(fullmatch(SIZE, "256M") && fullmatch(SIZE, "-1") && !fullmatch(SIZE, "many") && !fullmatch(SIZE, "1T"));
-        assert!(fullmatch(ZONE, "") && fullmatch(ZONE, "Asia/Seoul") && !fullmatch(ZONE, "Asia/"));
+        assert!(fullmatch(ZONE, "") && fullmatch(ZONE, "Asia/Seoul") && !fullmatch(ZONE, "Asia/") && fullmatch(ZONE, "Etc/GMT+9") && fullmatch(ZONE, "EST5EDT"));
         assert!(fullmatch(FLAG, "On") && !fullmatch(FLAG, "on"));
         assert_eq!(set_value("; x\nmemory_limit=1M\r\n", "memory_limit", "300M"), "; x\nmemory_limit = 300M\n");
         assert_eq!(set_value("; 처음\n\n", "date.timezone", ""), "; 처음\ndate.timezone = \"\"\n");

@@ -271,10 +271,15 @@ fn valid_flask_entry(e: &str) -> bool {
     first(module) && module.chars().all(|c| word(c) || c == '.') && first(attr) && attr.chars().all(word)
 }
 
-/// \w[\w./-]*\.(m?js|cjs). ts 면 .ts 도 받음
-fn valid_js_entry(e: &str, ts: bool) -> bool {
-    let ok_ext = [".js", ".mjs", ".cjs"].iter().chain(ts.then_some(&".ts")).any(|x| e.len() > x.len() && e.ends_with(x));
-    ok_ext && e.chars().next().is_some_and(word) && e.chars().all(|c| word(c) || matches!(c, '.' | '/' | '-'))
+/// .js·.mjs·.cjs(ts 면 .ts 도)와, express-generator 의 bin/www 처럼 확장자가 없는 파일.
+/// 셸을 거치지 않고 넘기므로 파일 이름에 빈칸이나 괄호가 있어도 됨
+pub fn valid_js_entry(e: &str, ts: bool) -> bool {
+    let name = e.rsplit('/').next().unwrap_or("");
+    let ok_ext = match name.rsplit_once('.') {
+        Some((stem, ext)) => !stem.is_empty() && (["js", "mjs", "cjs"].contains(&ext) || (ts && ext == "ts")),
+        None => !name.is_empty(),
+    };
+    ok_ext && e.chars().next().is_some_and(|c| word(c) || c == '@') && !e.chars().any(char::is_control)
 }
 
 /// 사이트 설정 검사. 문구는 Python 판과 글자까지 같음
@@ -378,6 +383,7 @@ mod tests {
         assert!(valid_id("web") && valid_id("a-1") && !valid_id("../x") && !valid_id("A1") && !valid_id("x"));
         assert!(valid_flask_entry("wsgi:app") && valid_flask_entry("pkg.mod:create") && !valid_flask_entry("wsgi") && !valid_flask_entry("1:a"));
         assert!(valid_js_entry("server.js", false) && valid_js_entry("src/app.mjs", false) && !valid_js_entry("server.ts", false) && !valid_js_entry(".js", false));
+        assert!(valid_js_entry("my server (1).js", false) && valid_js_entry("bin/www", false) && !valid_js_entry("bin/", false) && !valid_js_entry("a\n.js", false) && !valid_js_entry("-e.js", false));
         assert!(valid_js_entry("dist/index.js", true) && valid_js_entry("src/index.ts", true) && !valid_js_entry("src/index.tsx", true) && !valid_js_entry(".ts", true));
         assert!(inside(Some(&Value::from("public"))) && !inside(Some(&Value::from("../x"))) && !inside(Some(&Value::from("/abs"))));
         assert!(reserved("port") && reserved("HSM_X") && !reserved("GREETING"));

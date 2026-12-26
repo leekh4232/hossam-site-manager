@@ -94,6 +94,13 @@ fn node_entry(folder: &str, package: &Map<String, Value>, hono: bool) -> Option<
         let cmd = s.get("start").map(py_str).unwrap_or_default();
         Regex::new(r"\bnode\s+(?:--\S+\s+)*([\w./-]+)").unwrap().captures(&cmd).map(|m| m[1].to_string())
     });
+    // express-generator 의 "node ./bin/www" 처럼 확장자가 없는 파일
+    if let Some(name) = start.as_deref().map(|n| n.strip_prefix("./").unwrap_or(n))
+        && is_file(&join(folder, name))
+        && crate::sites::valid_js_entry(name, hono)
+    {
+        return Some(name.to_string());
+    }
     let main = package.get("main").and_then(Value::as_str).map(str::to_string);
     let fixed = ["server.js", "app.js", "index.js", "src/server.js", "src/app.js", "src/index.js"].map(String::from);
     let js = Regex::new(if hono { r"\.(m?js|cjs|ts)\n?$" } else { r"\.(m?js|cjs)\n?$" }).unwrap();
@@ -215,6 +222,7 @@ mod tests {
                 ("express", Some("src/main.mjs")),
             ),
             (vec![("package.json", format!(r#"{express}, "main": "bin/www"}}"#)), ("bin/www.js", "".into())], ("express", Some("bin/www.js"))),
+            (vec![("package.json", format!(r#"{express}, "scripts": {{"start": "node ./bin/www"}}}}"#)), ("bin/www", "".into()), ("app.js", "".into())], ("express", Some("bin/www"))),
             (vec![("package.json", format!("{express}}}"))], ("express", None)),
             (vec![("package.json", r#"{"devDependencies": {"tailwindcss": "4"}}"#.into()), ("app.py", "app = Flask(__name__)".into())], ("flask", Some("app:app"))),
             (vec![("package.json", "{broken".into()), ("index.html", "".into())], ("static", Some("."))),

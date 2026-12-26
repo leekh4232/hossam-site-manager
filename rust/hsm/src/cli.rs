@@ -9,6 +9,14 @@ use serde_json::{Map, Value};
 use crate::util::{HsmError, Result};
 use crate::{client, tools};
 
+/// println 과 같으나, 받는 쪽(head, less)이 먼저 닫아도 오류로 끝나지 않음
+macro_rules! say {
+    ($($t:tt)*) => {{
+        use std::io::Write;
+        let _ = writeln!(std::io::stdout(), $($t)*);
+    }};
+}
+
 fn help() -> String {
     let line = |t: &Value| {
         let need: Vec<String> = tools::required(t).iter().map(|r| if *r == "id" { "<이름>".to_string() } else { format!("{r}=…") }).collect();
@@ -88,9 +96,9 @@ fn site_command(name: &str, args: &[String]) -> Result<i32> {
     }
     let r = client::call(name, &parsed)?;
     if name == "logs" {
-        println!("{}", r.get("text").and_then(Value::as_str).unwrap_or(""));
+        say!("{}", r.get("text").and_then(Value::as_str).unwrap_or(""));
     } else {
-        println!("{}", tools::py_pretty(&r));
+        say!("{}", tools::py_pretty(&r));
     }
     if name == "php_extension" && r.get("job").is_some() {
         return follow_job();
@@ -106,7 +114,7 @@ fn follow_job() -> Result<i32> {
             std::thread::sleep(std::time::Duration::from_secs(1));
             continue;
         }
-        println!("{}", job.get("log").and_then(Value::as_str).unwrap_or(""));
+        say!("{}", job.get("log").and_then(Value::as_str).unwrap_or(""));
         return Ok(if job.get("ok").and_then(Value::as_bool).unwrap_or(false) { 0 } else { 1 });
     }
 }
@@ -128,18 +136,18 @@ fn run(args: &[String]) -> Result<i32> {
         ["mcp"] => crate::mcp::serve(),
         ["manager", "start"] => {
             client::start_up()?;
-            println!("관리자가 켜져 있음");
+            say!("관리자가 켜져 있음");
         }
         ["manager", "stop"] => {
             client::shut_down()?;
-            println!("관리자와 모든 사이트를 끔");
+            say!("관리자와 모든 사이트를 끔");
         }
         ["autostart", value @ ("on" | "off")] => {
             let on = *value == "on";
             crate::autostart::set_enabled(on)?;
-            println!("{}", if on { "로그인할 때 자동으로 시작함" } else { "자동 시작을 끔. 관리자는 지금 켜져 있음" });
+            say!("{}", if on { "로그인할 때 자동으로 시작함" } else { "자동 시작을 끔. 관리자는 지금 켜져 있음" });
         }
-        ["help" | "-h" | "--help"] => println!("{}", help()),
+        ["help" | "-h" | "--help"] => say!("{}", help()),
         _ => crate::bail!("알 수 없는 명령: {}\n\n{}", args.join(" "), help()),
     }
     Ok(0)
