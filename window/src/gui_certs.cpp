@@ -164,8 +164,10 @@ CertsDialog::CertsDialog(QWidget *parent) : Form(parent) {
     box->addWidget(lan);
     connect(site, &QComboBox::activated, this, [this] { syncLan(); });
     apply = button("적용", [this] {
-        request("cert_apply", {{"id", site->currentData().toString()}, {"cert", cert->currentData().toString()}, {"lan", lan->isChecked()}},
-                QStringLiteral("%1 사이트에 적용했습니다.").arg(site->currentText()));
+        QJsonObject args{{"id", site->currentData().toString()}, {"cert", cert->currentData().toString()}};
+        if (lan->isChecked())
+            args["lan"] = true;  // 켜기만 하고 끄지 않음
+        request("cert_apply", args, QStringLiteral("%1 사이트에 적용했습니다.").arg(site->currentText()));
     }, "primary");
     box->addLayout(row({apply, label()}, 1));
 

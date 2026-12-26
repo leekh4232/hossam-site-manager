@@ -23,6 +23,7 @@ for old, new in [
     ("PORT = 4590", "PORT = 4690"),
     ("24801", "24911"),
     ("24802", "24912"),
+    ("== 18", "== 26"),  # 인증서 도구 8개는 Rust 판에만 있음
 ]:
     assert old in text, old
     text = text.replace(old, new)

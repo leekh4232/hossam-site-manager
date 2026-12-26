@@ -451,15 +451,21 @@ fn fill_ca_port(m: &mut Map<String, Value>, sites: &[Site]) -> Result<()> {
     Ok(())
 }
 
-/// 발급한 인증서와 그 공개 CA 를 사이트에 적용함. lan 이 true 면 다른 기기 접속도 켬
-fn op_cert_apply(id: &str, cert: &str, lan: bool) -> Result<Value> {
-    let (key, ca) = crate::certs::find_issued(cert)?;
-    let port = find(id)?.ca.map(|c| c.port);
+/// 발급한 인증서와 그 공개 CA 를 사이트에 적용함. cert 가 null 이면 HTTPS 를 끔. 다른 기기 접속은 lan 을 줄 때만 바꿈
+fn op_cert_apply(id: &str, cert: &Value, lan: Option<&Value>) -> Result<Value> {
     let mut changes = Map::new();
-    changes.insert("tls".into(), json!({"cert": cert, "key": key}));
-    changes.insert("ca".into(), json!({"cert": ca, "port": port}));
-    if lan {
-        changes.insert("lan".into(), json!(true));
+    if cert.is_null() {
+        changes.insert("tls".into(), Value::Null);
+        changes.insert("ca".into(), Value::Null);
+    } else {
+        let cert = id_text(Some(cert));
+        let (key, ca) = crate::certs::find_issued(&cert)?;
+        let port = find(id)?.ca.map(|c| c.port);
+        changes.insert("tls".into(), json!({"cert": cert, "key": key}));
+        changes.insert("ca".into(), json!({"cert": ca, "port": port}));
+    }
+    if let Some(lan) = lan.filter(|v| !v.is_null()) {
+        changes.insert("lan".into(), lan.clone());
     }
     op_update(id, &changes)
 }
@@ -627,7 +633,7 @@ fn site_call(name: &str, args: &Map<String, Value>) -> Option<Result<Value>> {
             let changes: Map<String, Value> = args.iter().filter(|(k, _)| k.as_str() != "id").map(|(k, v)| (k.clone(), v.clone())).collect();
             op_update(&id_text(v[0]), &changes)
         }),
-        "cert_apply" => take(name, args, &["id", "cert"], &["lan"], false).and_then(|v| op_cert_apply(&id_text(v[0]), &id_text(v[1]), v[2].is_some_and(truthy))),
+        "cert_apply" => take(name, args, &["id", "cert"], &["lan"], false).and_then(|v| op_cert_apply(&id_text(v[0]), v[1].unwrap(), v[2])),
         _ => return None,
     })
 }

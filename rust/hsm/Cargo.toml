@@ -1,7 +1,7 @@
 [package]
 name = "hsm"
 # 프로그램 버전은 hsm/__init__.py 와 같게 맞춤(업데이트가 이 값으로 비교함)
-version = "0.11.1"
+version = "0.12.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
@@ -40,7 +40,7 @@ regex-lite = "0.1.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSData", "NSGeometry", "NSThread", "NSObject", "NSTimer", "NSDate", "NSURL"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSData", "NSGeometry", "NSThread", "NSObject", "NSTimer", "NSDate", "NSURL", "NSFileManager", "NSError"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSMenu", "NSMenuItem", "NSImage", "NSGraphics", "NSBezierPath", "NSColor", "NSAlert", "NSCell", "NSWindow", "NSWorkspace", "objc2-core-foundation"] }
 
 [target.'cfg(windows)'.dependencies]

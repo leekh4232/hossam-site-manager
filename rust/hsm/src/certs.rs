@@ -1,4 +1,5 @@
-//! CA 와 발급한 인증서의 목록, 파일 저장, 이 컴퓨터의 CA 신뢰 등록. 관리 창만 부르며 MCP·명령줄 도구에는 넣지 않음.
+//! CA 와 발급한 인증서의 목록, 파일 저장, 이 컴퓨터의 CA 신뢰 등록. 관리 창과 MCP·명령줄 도구가 함께 부름.
+//! 키는 경로만 돌려주고 내용은 답과 로그에 넣지 않음.
 //!
 //! 목록은 certs.json 에 파일 경로만 적음. 사이트는 지금처럼 sites.json 에 경로를 가지므로 이 목록이 없어도 그대로 뜸.
 
@@ -10,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::issue::{self, Made};
+use crate::manager;
 use crate::sites::normpath;
 use crate::tls::{self, hash, load_cert, parse_cert};
 use crate::util::{self, HsmError, Result, WIN, paths};
@@ -125,11 +127,67 @@ fn op_certs() -> Result<Value> {
     }))
 }
 
+// ---- 쓰는 곳
+
+/// 링크나 대소문자가 달라도 같은 파일인지
+fn same_file(a: &str, b: &str) -> bool {
+    a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+}
+
+/// 사이트와 가상 호스트의 보기에 적힌 인증서·키·CA 경로
+fn refs(v: &Value) -> impl Iterator<Item = &str> {
+    [&v["tls"]["cert"], &v["tls"]["key"], &v["ca"]["cert"], &v["cert"], &v["key"]].into_iter().filter_map(Value::as_str)
+}
+
+/// (사이트, Apache 가상 호스트) 중 wanted 인 것. sites.json 을 읽지 못한 상태면 오류
+fn users(wanted: impl Fn(&Value) -> bool) -> Result<(Vec<Value>, Vec<Value>)> {
+    let list = manager::call("list", &Map::new())?;
+    let pick = |v: &Value| v.as_array().into_iter().flatten().filter(|x| wanted(x)).cloned().collect();
+    Ok((pick(&list["sites"]), pick(&list["apache"]["vhosts"])))
+}
+
+fn manage(name: &str, args: Value) -> Result<Value> {
+    manager::call(name, args.as_object().expect("부르는 쪽이 객체를 줌"))
+}
+
+/// 이 항목의 파일이나, 이 CA 가 서명한 인증서를 쓰는지
+fn uses(v: &Value, e: &Entry, store: &Store) -> bool {
+    let signed = |cert: &str| {
+        let recorded = store.certs.iter().any(|c| c.ca.as_deref() == Some(&e.cert) && same_file(&c.cert, cert));
+        recorded || matches!((load_cert(cert), load_cert(&e.cert)), (Ok(c), Ok(ca)) if tls::signed_by(&parse_cert(&c).unwrap(), &parse_cert(&ca).unwrap()))
+    };
+    refs(v).any(|r| same_file(r, &e.cert) || same_file(r, &e.key))
+        || (e.ca.is_none() && [&v["tls"]["cert"], &v["cert"]].into_iter().filter_map(Value::as_str).any(signed))
+}
+
+/// 사이트와 가상 호스트의 HTTPS 를 끔. 포트는 그대로 둠
+fn unset_https(sites: &[Value], vhosts: &[Value], used: impl Fn(&Value) -> bool) -> Result<()> {
+    for s in sites {
+        manage("cert_apply", json!({"id": s["id"], "cert": null}))?;
+    }
+    for _ in vhosts {
+        // 하나를 바꾸면 다른 가상 호스트의 id 도 달라질 수 있어 다시 찾음
+        let Some(v) = users(&used)?.1.into_iter().next() else { break };
+        let kept: Map<String, Value> = ["id", "name", "root", "port", "aliases", "htaccess", "indexes"].into_iter().map(|k| (k.to_string(), v[k].clone())).collect();
+        manager::call("vhost", &kept)?;
+    }
+    Ok(())
+}
+
 // ---- 만들기
 
 fn text<'a>(args: &'a Map<String, Value>, k: &str, what: &str) -> Result<&'a str> {
     let t = args.get(k).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
     t.ok_or_else(|| HsmError(format!("{what} 적어 주세요")))
+}
+
+/// true·false 항목. 글자 등을 잘못 주면 반대로 움직이지 않게 오류로 알림
+fn flag(args: &Map<String, Value>, k: &str) -> Result<Option<bool>> {
+    match args.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => crate::bail!("{k} 는 true 또는 false"),
+    }
 }
 
 fn abs_path(args: &Map<String, Value>, k: &str, what: &str) -> Result<PathBuf> {
@@ -191,10 +249,28 @@ fn write_new(path: &Path, text: &str, private: bool) -> Result<()> {
     filled
 }
 
+/// 파일을 운영체제 휴지통으로 옮김. 이미 없는 파일은 넘어감
+fn trash_files(files: &[&str]) -> Result<Vec<String>> {
+    let mut moved: Vec<String> = Vec::new();
+    for f in files {
+        match std::fs::symlink_metadata(f) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Ok(m) if !m.is_dir() => util::trash(Path::new(f))?,
+            _ => crate::bail!("파일이 아니라 옮기지 않음: {f}"),
+        }
+        moved.push(f.to_string());
+    }
+    Ok(moved)
+}
+
+fn pair(dir: &Path, name: &str) -> (PathBuf, PathBuf) {
+    (dir.join(format!("{name}.crt")), dir.join(format!("{name}.key")))
+}
+
 /// <폴더>/<이름>.crt 와 .key 로 저장하고 목록에 더함. 중간에 실패하면 방금 만든 파일을 지움
 fn save(dir: &Path, name: &str, made: &Made, ca: Option<String>, mut store: Store) -> Result<Value> {
     make_dir(dir)?;
-    let (cert, key) = (dir.join(format!("{name}.crt")), dir.join(format!("{name}.key")));
+    let (cert, key) = pair(dir, name);
     write_new(&key, &made.key, true)?;
     if let Err(e) = write_new(&cert, &made.cert, false) {
         let _ = std::fs::remove_file(&key);
@@ -271,6 +347,8 @@ fn expand(given: &[Value]) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// replace 면 같은 이름의 옛 파일을 휴지통으로 옮기고 새로 만들며, 그 인증서를 쓰던 곳은 새 파일을 읽게 함.
+/// site 를 주면 발급한 뒤 그 사이트에 적용함
 fn op_cert_issue(args: &Map<String, Value>) -> Result<Value> {
     let name = file_name(args)?;
     let dir = abs_path(args, "dir", "저장 폴더를")?;
@@ -279,10 +357,49 @@ fn op_cert_issue(args: &Map<String, Value>) -> Result<Value> {
         None | Some(Value::Null) => issue::MAX_DAYS,
         Some(v) => v.as_i64().filter(|d| (1..=issue::MAX_DAYS).contains(d)).ok_or_else(|| HsmError(format!("유효 기간은 1~{}일(macOS 가 더 긴 인증서를 거부함)", issue::MAX_DAYS)))?,
     };
-    let store = read()?;
+    let site = args.get("site").filter(|v| !v.is_null());
+    let lan = flag(args, "lan")?;
+    match site {
+        Some(id) => drop(manage("get", json!({"id": id}))?), // 없는 사이트면 발급하기 전에 멈춤
+        None if lan.is_some() => crate::bail!("lan 은 site 와 함께 씀"),
+        None => {}
+    }
+    let mut store = read()?;
     let ca = find_ca(&store, args)?;
     let made = issue::new_cert(&issue::load_ca(&ca.cert, &ca.key)?, name, &hosts, days)?;
-    save(&dir, name, &made, Some(ca.cert), store)
+    let (mut trashed, mut using) = (Vec::new(), (Vec::new(), Vec::new()));
+    if flag(args, "replace")? == Some(true) {
+        let (cert, key) = pair(&dir, name);
+        let (cert, key) = (cert.to_string_lossy().into_owned(), key.to_string_lossy().into_owned());
+        for e in store.cas.iter().chain(store.certs.iter().filter(|e| e.cert != cert)) {
+            if [&cert, &key].into_iter().any(|f| same_file(f, &e.cert) || same_file(f, &e.key)) {
+                crate::bail!("목록의 다른 CA 나 인증서({})가 쓰는 파일이라 바꾸지 않음. 다른 이름이나 폴더를 씀", e.cert);
+            }
+        }
+        using = users(|v| refs(v).any(|r| same_file(r, &cert)))?;
+        trashed = trash_files(&[&cert, &key])?;
+        store.certs.retain(|e| e.cert != cert);
+    }
+    let mut out = save(&dir, name, &made, Some(ca.cert.clone()), store)?;
+    let applied = (|| {
+        for s in &using.0 {
+            let mut changes = json!({"id": s["id"], "tls": s["tls"]});
+            if s["ca"].is_object() {
+                changes["ca"] = json!({"cert": ca.cert, "port": s["ca"]["port"]});
+            }
+            manage("update", changes)?;
+        }
+        if !using.1.is_empty() {
+            crate::apache::reload()?;
+        }
+        site.map(|id| manage("cert_apply", json!({"id": id, "cert": out["cert"], "lan": lan}))).transpose()
+    })();
+    match applied {
+        Ok(view) => out["site"] = json!(view),
+        Err(e) => crate::bail!("인증서는 발급했지만({}) 사이트에 적용하지 못함: {e}", out["cert"].as_str().unwrap_or("")),
+    }
+    out["trashed"] = json!(trashed);
+    Ok(out)
 }
 
 fn find_ca(store: &Store, args: &Map<String, Value>) -> Result<Entry> {
@@ -290,14 +407,39 @@ fn find_ca(store: &Store, args: &Map<String, Value>) -> Result<Entry> {
     store.cas.iter().find(|e| e.cert == cert).cloned().ok_or_else(|| HsmError(format!("등록하지 않은 CA: {cert}")))
 }
 
-/// 목록에서만 뺌. 파일과 사이트 설정, 신뢰 등록은 그대로 둠
+/// 목록에서 뺌. trash 면 파일도 휴지통으로 옮김. 쓰는 곳이 있으면 멈추고, force 면 그곳의 HTTPS 를 끄고 옮김.
+/// trash 가 없으면 파일과 사이트 설정을 그대로 둠. 신뢰 등록은 어느 쪽이든 그대로임
 fn op_cert_forget(args: &Map<String, Value>) -> Result<Value> {
     let cert = text(args, "cert", "인증서를")?;
     let mut store = read()?;
+    let (trash, force) = (flag(args, "trash")? == Some(true), flag(args, "force")? == Some(true));
+    let Some(entry) = store.cas.iter().chain(&store.certs).find(|e| e.cert == cert).cloned() else {
+        crate::bail!("목록에 없는 인증서: {cert}");
+    };
+    let (mut trashed, mut unset) = (Vec::new(), Vec::new());
+    if trash {
+        let used = |v: &Value| uses(v, &entry, &store);
+        let (sites, vhosts) = users(used)?;
+        unset.extend(sites.iter().map(|s| format!("사이트 {}", s["id"].as_str().unwrap_or(""))));
+        unset.extend(vhosts.iter().map(|v| format!("가상 호스트 {}:{}", v["name"].as_str().unwrap_or(""), v["port"])));
+        if !force {
+            if !unset.is_empty() {
+                crate::bail!("쓰는 곳이 있어 치우지 않음: {}. force=true 를 주면 그곳의 HTTPS 를 끄고 치움", unset.join(", "));
+            }
+            if entry.ca.is_none() && load_cert(cert).is_ok_and(|der| trust_state(&fingerprint(&der)) != "no") {
+                crate::bail!("이 컴퓨터가 신뢰하는 CA 라 치우지 않음. 먼저 ca_trust on=false 로 신뢰를 풂. force=true 를 주면 신뢰 등록을 남긴 채 치움");
+            }
+        }
+        unset_https(&sites, &vhosts, used)?;
+        // 목록의 다른 항목도 쓰는 파일은 남김
+        let shared = |f: &str| store.cas.iter().chain(&store.certs).any(|e| e.cert != cert && (same_file(f, &e.cert) || same_file(f, &e.key)));
+        let files: Vec<&str> = [entry.key.as_str(), entry.cert.as_str()].into_iter().filter(|f| !shared(f)).collect();
+        trashed = trash_files(&files)?;
+    }
     store.cas.retain(|e| e.cert != cert);
     store.certs.retain(|e| e.cert != cert);
     write(&store)?;
-    Ok(json!({}))
+    Ok(json!({"trashed": trashed, "httpsOff": unset}))
 }
 
 // ---- 이 컴퓨터의 신뢰 등록. 현재 사용자 범위만 바꾸고, 운영체제가 띄우는 암호·확인 창은 그대로 거침
@@ -336,7 +478,7 @@ fn mac_trusts(sha1: &str, scope: &[&str]) -> bool {
 
 fn op_ca_trust(args: &Map<String, Value>) -> Result<Value> {
     const WAIT: f64 = 180.0; // 사용자가 암호·확인 창에 답할 시간
-    let on = args.get("on").and_then(Value::as_bool).unwrap_or(false);
+    let on = flag(args, "on")?.ok_or_else(|| HsmError("on 에 true(등록)나 false(해제)를 적어 주세요".into()))?;
     let ca = find_ca(&read()?, args)?;
     let der = load_cert(&ca.cert)?;
     if !parse_cert(&der).is_some_and(|c| c.is_ca) {

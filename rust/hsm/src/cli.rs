@@ -31,6 +31,7 @@ hsm mcp
 
 항목은 이름=값으로 씀. 예: hsm add blog kind=static dir=. port=8080 lan=true
 객체는 JSON 으로 씀.   예: hsm update blog 'tls={{\"cert\":\"/경로/cert.pem\",\"key\":\"/경로/key.pem\"}}'
+배열도 JSON 으로 씀.   예: hsm cert_issue ca=/경로/ca.crt name=local dir=certs 'hosts=[\"localhost\",\"192.168.0.1~254\"]' site=blog
 바꿀 수 있는 항목: {}",
         lines.join("\n"),
         items.join(", ")
@@ -60,7 +61,7 @@ fn parse(args: &[String], props: &Map<String, Value>) -> Result<Map<String, Valu
     let mut out = Map::new();
     for (i, a) in args.iter().enumerate() {
         let Some((k, v)) = a.split_once('=') else {
-            if i == 0 {
+            if i == 0 && props.contains_key("id") {
                 out.insert("id".into(), Value::String(a.clone()));
                 continue;
             }
@@ -170,6 +171,7 @@ mod tests {
         let dir = if cfg!(windows) { format!("{}\\a\\c", &std::env::current_dir().unwrap().to_string_lossy()[..2]) } else { "/a/c".into() };
         assert_eq!(Value::Object(p), serde_json::json!({"id": "blog", "port": 8080, "lan": true, "entry": "app:main", "vars": {"A": "1"}, "dataDir": "data", "dir": dir}));
         assert_eq!(parse(&["a".into(), "b".into()], props).unwrap_err().0, "알 수 없는 항목: b");
+        assert_eq!(parse(&["x".into()], tools::properties(tools::get("certs").unwrap())).unwrap_err().0, "알 수 없는 항목: x");
         assert_eq!(parse(&["nope=1".into()], props).unwrap_err().0, "알 수 없는 항목: nope=1");
     }
 

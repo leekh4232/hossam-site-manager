@@ -200,7 +200,9 @@ pub fn shut_down() -> Result<()> {
 /// 사이트를 켜는 명령은 뜨거나 실패할 때까지 기다려 결과를 알려 줌. 설치가 길면 45초 뒤 지금 상태를 돌려줌
 pub fn call(name: &str, args: &Map<String, Value>) -> Result<Value> {
     start_up()?;
-    let mut site = post(name, args)?;
+    // ca_trust 는 사용자가 운영체제의 창에 답할 때까지(최대 180초) 기다림
+    let wait = Duration::from_secs(if name == "ca_trust" { 240 } else { 120 });
+    let mut site = post_wait(name, args, wait)?;
     let end = Instant::now() + Duration::from_secs(45);
     while CHANGES.contains(&name) && Instant::now() < end {
         let list = post("list", &Map::new())?;

@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::util::Result;
 use crate::{client, tools};
 
-const INSTRUCTIONS: &str = "이 컴퓨터에서 정적·Flask·Express·Hono·PHP 사이트를 띄우고, 사용자가 설치한 Apache 의 설정과 가상 호스트, PHP 확장을 관리함. 먼저 list 로 상태를 보고, error 면 logs 로 까닭을 확인함";
+const INSTRUCTIONS: &str = "이 컴퓨터에서 정적·Flask·Express·Hono·PHP 사이트를 띄우고, 사용자가 설치한 Apache 의 설정과 가상 호스트, PHP 확장, HTTPS 인증서(CA 만들기, 발급, 사이트 적용, 신뢰 등록)를 관리함. 개인 개발·시험용임. 먼저 list 로 상태를 보고, error 면 logs 로 까닭을 확인함";
 
 fn use_tool(name: &str, args: &Map<String, Value>) -> Result<String> {
     let Some(tool) = tools::get(name) else { crate::bail!("없는 도구: {name}") };
@@ -83,16 +83,31 @@ fn handle(line: &str) -> Option<String> {
     Some(tools::py_compact(&Value::Object(out)))
 }
 
-pub fn serve() {
-    let stdin = std::io::stdin();
-    let mut stdout = std::io::stdout();
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else { break };
-        if let Some(reply) = handle(&line) {
-            let _ = writeln!(stdout, "{reply}");
-            let _ = stdout.flush();
-        }
+/// 사용자가 운영체제의 창에 답할 때까지 기다리는 요청인지
+fn waits_for_user(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|m| m["method"] == "tools/call" && m["params"]["name"] == "ca_trust")
+}
+
+fn reply(line: &str) {
+    if let Some(text) = handle(line) {
+        let mut stdout = std::io::stdout().lock();
+        let _ = writeln!(stdout, "{text}");
+        let _ = stdout.flush();
     }
+}
+
+pub fn serve() {
+    // 요청은 온 차례대로 처리함. 사용자를 기다리는 것만 따로 돌려 그동안 다른 도구를 막지 않음
+    std::thread::scope(|s| {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if waits_for_user(&line) {
+                s.spawn(move || reply(&line));
+            } else {
+                reply(&line);
+            }
+        }
+    });
 }
 
 #[cfg(test)]
