@@ -1,5 +1,7 @@
 # Windows 판 인계
 
+> 지난 기록임(2026-12-16). Windows 판은 0.6.1부터 맥과 함께 배포하고 있음. 지금의 규칙은 `CLAUDE.md` 의 「빌드 규칙」과 「시험」, 빌드와 묶기 방법은 `window/README.md`, 구조는 `PORTING.md` 를 봄
+
 맥 판은 CI에서 빌드와 묶기까지 통과했고, Windows 판은 CI의 Qt 받기 단계에서 멈춰 아직 빌드하지 못했다. 이 문서는 Windows 컴퓨터에서 이어서 확인할 것을 적는다.
 
 ## 지금 상태(2026-12-16)
@@ -27,7 +29,7 @@
 ## 릴리스에 Windows 판 붙이기
 
 - `.github/workflows/build.yml` 맨 위 `RELEASE_WINDOWS` 를 `"true"` 로 바꿈
-- `"false"`(지금 값)이면 태그 빌드에서 Windows zip 은 아티팩트로만 올라가고, Windows 빌드가 실패해도 맥 릴리스는 나감
+- `"false"` 이면 태그 빌드에서 Windows zip 은 아티팩트로만 올라가고, Windows 빌드가 실패해도 맥 릴리스는 나감
 - `"true"` 이면 Windows zip 도 릴리스에 붙고, Windows 빌드가 실패하면 릴리스도 멈춤
 
 ## Windows zip 없는 릴리스를 만난 0.5.0 Windows 판

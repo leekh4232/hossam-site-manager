@@ -1,6 +1,6 @@
 # Hossam Site Manager 관리 창(C++ Qt)
 
-관리 창을 Python + PySide6 에서 C++ Qt Widgets 로 옮긴 것이다. 열 때만 뜨고 닫으면 프로세스가 끝난다. 사이트 관리, 명령, MCP, 트레이는 늘 떠 있는 `hsm`(Rust, 가지 `leekh/hsm-rust-core`)이 맡는다.
+관리 창을 Python + PySide6 에서 C++ Qt Widgets 로 옮긴 것이다. 열 때만 뜨고 닫으면 프로세스가 끝난다. 사이트 관리, 명령, MCP, 트레이는 늘 떠 있는 `hsm`(Rust, `rust/`)이 맡는다.
 
 - 화면은 `hsm/gui.py`, `gui_apache.py`, `gui_mcp.py`, `theme.py` 를 1:1 로 옮겼다. 스타일시트는 `theme.py` 의 글자 그대로다(`src/qss.inc`)
 - `hsm` 과 주고받는 일은 모두 `src/backend.cpp` 의 `Backend` 에 있다. 규격은 `PORTING.md` 「창이 hsm 에 요구할 규격」, 창이 더 정한 것은 `NEEDS.md`
@@ -31,7 +31,7 @@ py -m venv $HOME\Qt\.aqt-venv
 # 설치 위치: $HOME\Qt\6.12.1\msvc2022_64
 ```
 
-Visual Studio 2022 의 C++ 빌드 도구가 필요하다. Windows 빌드는 아직 확인하지 않았다.
+Visual Studio 2022 의 C++ 빌드 도구가 필요하다. 이 판의 aqtinstall 이 Qt 6.12 의 Windows 저장소를 찾지 못하면 `python window/tools/fetch_qt_windows.py 6.12.1 C:\Qt` 로 받는다(CI 도 이렇게 받음).
 
 ### CI
 
@@ -106,7 +106,10 @@ QT_QPA_PLATFORM=offscreen build/window/hsm-window-live <사이트 폴더> <그�
 
 ### 자동 시험
 
-`hsm-window-tests` 는 「불편한 점 보내기」의 로그인, 토큰 갱신, 오류별 처리, 중복 방지, 창을 가짜 서버로 본다. 실제 GitHub 과 자격 증명 저장소에는 닿지 않고 데이터 폴더는 임시 폴더를 쓴다. CI 에서는 돌지 않는다.
+둘 다 화면 없이(offscreen) 돌고 데이터 폴더는 임시 폴더를 쓴다. CI 에서는 돌지 않는다.
+
+- `hsm-window-tests`: 「불편한 점 보내기」의 로그인, 토큰 갱신, 오류별 처리, 중복 방지, 창을 가짜 서버로 봄. 실제 GitHub 과 자격 증명 저장소에는 닿지 않음
+- `hsm-window-ui-tests`: 업데이트, 목록, 사이트 설정, 가상 호스트, Apache 창을 정해 둔 답만 주는 가짜 관리자에 붙여 봄
 
 ```sh
 cmake -S window -B build/window -DCMAKE_PREFIX_PATH=$HOME/Qt/6.12.1/macos -DHSM_TESTS=ON
@@ -132,7 +135,7 @@ cmake --build build/window --config Release
 window/tools/package_windows.ps1 -Qt C:\Qt\6.12.1\msvc2022_64 -Window "build/window/Release/Hossam Site Manager.exe" -Hsm rust/target/release/hsm.exe
 ```
 
-- 묶음 안 위치는 `PORTING.md` 「묶음 안 위치」를 따른다(맥 `Contents/MacOS/hsm`·`Contents/MacOS/Hossam Site Manager`·`Contents/Resources/hsm/assets`, Windows `hsm.exe`·`Hossam Site Manager.exe`·`hsm\assets`)
+- 묶음 안 위치는 `PORTING.md` 「묶음 안 위치」를 따른다(맥 `Contents/MacOS/hsm`·`Contents/MacOS/Hossam Site Manager`·`Contents/Resources/hsm/assets`, Windows `hsm.exe`·`hsm-background.exe`·`Hossam Site Manager.exe`·`hsm\assets`)
 - zip 이름(`hossam-site-manager-macos-arm64.zip`, `hossam-site-manager-windows-x64.zip`)과 안의 경로는 0.5.0 의 자동 업데이트(`hsm/update.py`)가 확인하므로 바꾸지 않는다. 맥은 `Hossam Site Manager.app/Contents/MacOS/hsm`, Windows 는 `Hossam Site Manager/Hossam Site Manager.exe` 가 zip 안에 있어야 한다
 - 번들 ID(`io.github.leekh4232.hossam-site-manager`), 이름, 아이콘은 0.5.0 과 같다
 - 맥: `macdeployqt` 뒤 쓰지 않는 플러그인(맥 스타일, gif·ico·jpeg, svg 아이콘, 네트워크 정보)과 QtSvg 를 빼고 arm64 만 남긴 뒤 임시 서명한다. 남는 것은 QtCore·QtGui·QtWidgets·QtNetwork·QtDBus(QtGui 가 링크함)와 cocoa 플랫폼 플러그인 하나

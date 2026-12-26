@@ -94,7 +94,8 @@ pub fn post_wait(name: &str, args: &Map<String, Value>, wait: Duration) -> std::
         return Err(Fail::Error(HsmError(format!(
             "포트 {port} 를 다른 사용자나 다른 데이터 폴더의 관리자가 쓰고 있음. {} 에 다른 포트를 적고 다시 열어 주세요. 예: {{\"port\": {}}}",
             paths::config().display(),
-            port.wrapping_add(1).max(1024)
+            // 윈도우는 관리자 포트의 다음 번호도 씀
+            if port < 65000 { port + 10 } else { util::DEFAULT_PORT }
         ))));
     }
     if status != 200 {

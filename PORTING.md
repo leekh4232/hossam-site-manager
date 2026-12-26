@@ -106,13 +106,14 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 - `hsm`(Rust): 관리자 + 명령 + MCP + 트레이. 늘 떠 있는 유일한 프로세스. `hsm run` 하나가 HTTP 서버, 사이트 관리, 트레이를 함께 돌림
 - `Hossam Site Manager`(C++ Qt Widgets): 관리 창. 열 때만 뜨고 닫으면 끝남. 트레이를 두지 않음
 - 맥은 주 스레드가 AppKit 실행 고리(트레이)를 돌리고, HTTP 서버와 관리자는 다른 스레드에서 돎
-- 끝내기: `POST /shutdown`, 트레이 「모두 끄고 종료」가 `server::request_shutdown()` 을 부르면 기다리던 스레드가 `manager::stop()` 뒤 프로세스를 끝냄
+- 끝내기: `POST /shutdown`, 트레이 「모두 끄고 종료」(`autostart::pause_and_exit`)가 `server::request_shutdown()` 을 부르면 기다리던 스레드가 `manager::stop()` 뒤 프로세스를 끝냄
 
 ### 묶음 안 위치
 
 | 파일 | 맥(`Hossam Site Manager.app/Contents/`) | Windows(`Hossam Site Manager\`) |
 |---|---|---|
 | 관리자·명령·MCP | `MacOS/hsm` | `hsm.exe`(콘솔용) |
+| 자동 시작용 | 없음 | `hsm-background.exe`(창 없음. `hsm.exe run` 을 콘솔 창 없이 띄우고 기다림) |
 | 관리 창 | `MacOS/Hossam Site Manager` | `Hossam Site Manager.exe` |
 | 사이트용 자산 | `Resources/hsm/assets/` | `hsm\assets\` |
 
@@ -284,10 +285,11 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 ### 자동 시작(`autostart.py`)
 
 - 맥: `~/Library/LaunchAgents/io.github.leekh4232.hossam-site-manager[-<sha8>].plist`, `ProgramArguments` 는 `[<hsm>, run]`, `KeepAlive`, `ThrottleInterval 5`, `ExitTimeOut 30`, 로그는 `manager.log`. 이름 뒤의 `-<sha8>` 은 `HSM_DATA_DIR` 를 줄 때만(데이터 폴더 경로의 SHA-256 앞 8자, `util::data_hash(8)`)
-- Windows: 작업 스케줄러 `\hossam-site-manager\manager[-<sha8>]`, XML 은 `<데이터 폴더>\run\task.xml`(UTF-16), 로그온 + 1분 반복, `IgnoreNew`
+- Windows: 작업 스케줄러 `\hossam-site-manager\manager[-<sha8>]`, XML 은 `<데이터 폴더>\run\task.xml`(UTF-16), 로그온 + 1분 반복, `IgnoreNew`. 실행은 `hsm-background.exe <로그> [데이터 폴더]`(cmd 를 거치지 않음)
 - 트레이가 관리자에 들어오므로 트레이용 등록(맥 `….tray.plist`, Windows Run 키 `hossam-site-manager[-<sha8>]`)은 새로 만들지 않음. `hsm run` 이 뜰 때와 켜거나 끌 때 옛 등록이 있으면 지움(`autostart::remove_old_tray`)
 - `set_enabled` 는 관리자를 끄고 다시 켬. 트레이(관리자 안)에서 누르면 자기 자신을 끄게 되므로 `hsm autostart on|off` 를 따로 떨어진 프로세스로 띄워 맡김
-- `pause`(관리자를 끌 때 launchd 가 다시 띄우지 않게 bootout)와 `boot` 도 그대로 옮김
+- `pause` 는 이번 로그인 동안만 다시 띄우지 않게 함. 맥은 bootout, Windows 는 1분 반복을 빼고 로그온 때만 켜지는 작업으로 다시 등록함(작업을 끄면 다음 로그인에도 안 켜짐). `boot` 가 되살림
+- 등록된 실행 파일이 없어졌으면(앱을 옮김) `boot` 가 지금 앱으로 다시 등록함. 등록하지 못하면 `set_enabled` 가 흔적을 지우고 관리자를 다시 켠 뒤 오류를 알림
 
 ### 중복 실행 막기(`single.py`)
 
@@ -299,7 +301,7 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 
 - 저장소 `leekh4232/hossam-site-manager` 의 `releases/latest`, 첨부 이름 `hossam-site-manager-macos-arm64.zip`·`hossam-site-manager-windows-x64.zip`, 안의 `Hossam Site Manager.app/Contents/MacOS/hsm`·`Hossam Site Manager/Hossam Site Manager.exe` 확인
 - 받기 확인: 크기, SHA-256(`digest`), zip 안에 실행 파일이 있는지
-- 바꾸기: 보조 스크립트(맥 sh, Windows PowerShell)가 프로그램이 끝나길 기다려 옮기고, 실패하면 되돌리고 `update-error.txt` 에 적음. 글은 Python 과 같게
+- 바꾸기: 보조 스크립트(맥 sh, Windows PowerShell)가 프로그램이 끝나길 기다려 옮기고, 실패하면 되돌리고 `update-error.txt` 에 적은 뒤 관리자를 다시 켬. 맥은 `hsm __swap` 으로 두 앱을 한 번에 맞바꾸고, 안 되는 디스크에서만 이름을 두 번 바꿈
 - 새 구조에서는 `hsm` 이 받기·바꾸기를 맡고, 창은 아래 HTTP 경로로 부름. 보조 스크립트는 관리자와 창 둘 다 끝나길 기다림
 - 「이 버전 건너뛰기」는 `update.json` 의 `skipped`
 
@@ -364,7 +366,7 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 | `mcp_setup.server_command()`, `detect()` | **`mcp_targets`** | `{}` | `{command: [..] 또는 null, targets: [{key, label, exe, current, error}]}`. 로그인 셸을 읽느라 몇 초 걸림 |
 | `mcp_setup.register(t, command, path)` | **`mcp_register`** | `{keys: ["claude", "codex"]}` | `{errors: ["Claude Code: 오류 한 줄", …]}`(성공하면 빈 목록) |
 | `apache.opens_here(name)` | **`host_check`** | `{name}` | `{opens: bool}` |
-| `apache.add_host(name)` | **`host_add`** | `{name}` | `{}` 또는 400. 맥이 관리자 비밀번호를 묻는 동안 기다리므로 답이 180초까지 걸림 |
+| `apache.add_host(name)` | **`host_add`** | `{names: [..]}` 또는 `{name}` | `{}` 또는 400. 맥이 관리자 비밀번호를 묻는 동안 기다리므로 답이 180초까지 걸림 |
 | `php._FLAG`, `php.SETTINGS` | **`php_schema`** | `{}` | `{settings: [{name, label, default, pattern}], flag: "On\|Off"}`. 창이 입력 검사와 이름표에 씀 |
 | `update.find_update(version, manual)` | **`update_check`** | `{manual: bool}` | `{release: null 또는 {version, notes, url, size, sha256}}` |
 | `update.skip(version)` | **`update_skip`** | `{version}` | `{}` |
@@ -492,12 +494,14 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 
 ## Windows에서 확인할 것
 
+> 옮기던 때(2026-12-16)의 확인 목록임. Windows 판은 0.6.1부터 배포하고 있고, 자동 시험은 Actions 의 수동 실행에서 「시험도 돌림」을 켜면 Windows 에서도 돎
+
 맥에서는 `cargo check --release --target x86_64-pc-windows-msvc` 로 컴파일만 확인함. 아래는 Windows 컴퓨터에서 한 줄씩 확인함. 명령은 PowerShell, 저장소의 `rust` 폴더 기준.
 
 ### 빌드
 
 - 빌드: `cargo build --release` → `target\release\hsm.exe` 가 생김(오류 없음)
-- 단위 시험: `cargo test --release` → 맥과 같은 수가 통과(맥은 43개 통과, 2개 무시). `run_merges_output_and_reports_codes`, `finds_en_address` 처럼 맥 명령을 쓰는 시험이 실패하면 그 시험을 Windows 에서 건너뛰게 고침
+- 단위 시험: `cargo test --release` → 모두 통과. `rust/hsm/tests/manager.rs` 는 빌드한 hsm 을 임시 데이터 폴더로 실제로 띄워 봄
 
 ### 관리자와 사이트
 
