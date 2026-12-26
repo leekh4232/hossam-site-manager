@@ -2,7 +2,7 @@
 
 내 컴퓨터에서 정적(HTML)·Flask·Express·Hono·PHP 사이트를 띄우고 관리하는 개인용 프로그램입니다. 직접 설치한 Apache의 설정과 가상 호스트, PHP 확장도 화면에서 다룹니다. 창을 닫으면 앱은 트레이에 남고 사이트도 계속 열려 있습니다.
 
-그림을 보며 따라 하는 사용법은 https://hsm.hossam.kr/manual.html 에 있습니다.
+그림을 보며 따라 하는 사용법은 https://hossam.kr/apps/hossam-site-manager/manual.html 에 있습니다.
 
 ## 0.6.0에서 달라진 것
 
@@ -132,7 +132,7 @@ Apache는 Homebrew 위치에서 찾습니다. 다른 곳에 설치했으면 `con
 
 ## 도움말 메뉴
 
-「도움말」 메뉴의 「사용법」을 누르면 [사용법 페이지](https://hsm.hossam.kr/manual.html)가 기본 브라우저에서 열립니다. 0.11.0부터 있습니다.
+「도움말」 메뉴의 「사용법」을 누르면 [사용법 페이지](https://hossam.kr/apps/hossam-site-manager/manual.html)가 기본 브라우저에서 열립니다. 0.11.0부터 있습니다.
 
 - **맥**: 관리 창을 앞에 두었을 때 화면 맨 위 메뉴 막대
 - **윈도우**: 관리 창 위쪽 메뉴 막대
