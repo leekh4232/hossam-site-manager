@@ -2,8 +2,6 @@
 
 mod common;
 
-use std::io::{Read, Write};
-use std::net::TcpStream;
 use std::process::Command;
 use std::time::Duration;
 
@@ -14,15 +12,12 @@ fn site(e: &Env, id: &str) -> Value {
     e.hsm(&["list"])["sites"].as_array().unwrap().iter().find(|s| s["id"] == id).cloned().unwrap_or_default()
 }
 
-/// 큰 본문을 보내고 상태 번호를 받음
-fn post(port: u16, size: usize) -> u16 {
-    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-    s.write_all(format!("POST /big HTTP/1.1\r\nHost: localhost\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
-    let _ = s.write_all(&vec![b'x'; size]); // 거절하면 도중에 끊을 수 있음
-    let mut raw = Vec::new();
-    let _ = s.read_to_end(&mut raw);
-    String::from_utf8_lossy(&raw).split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0)
+/// 큰 본문을 보내고 상태 번호를 받음. 다 읽지 않고 끊는 답을 직접 읽으면 Windows 에서 버려지므로 curl 을 씀
+fn post(e: &Env, port: u16, size: usize) -> String {
+    e.put("body", &"x".repeat(size));
+    let null = if WIN { "NUL" } else { "/dev/null" };
+    let out = Command::new("curl").args(["-s", "--max-time", "10", "-o", null, "-w", "%{http_code}", "--data-binary", &format!("@{}", e.path("body")), &format!("http://127.0.0.1:{port}/")]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 /// 인증서를 믿는지 확인하며 엶
@@ -66,8 +61,7 @@ fn site_commands() {
 
     // 요청 크기와 동시 요청 제한
     e.hsm(&["update", "app", "maxBodyMB=1", "maxConcurrent=1"]);
-    // 한도를 많이 넘기면 서버가 다 읽지 않고 끊어 Windows 에서는 받은 답까지 버려지므로 조금만 넘김
-    assert_eq!((post(app, 1000), post(app, 1024 * 1024 + 1000)), (200, 413));
+    assert_eq!((post(&e, app, 1000), post(&e, app, 2 * 1024 * 1024)), ("200".into(), "413".into()));
     let slow = std::thread::spawn(move || get(app, "/slow"));
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(get(app, "/").0, 503);
