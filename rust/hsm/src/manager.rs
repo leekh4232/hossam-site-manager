@@ -500,8 +500,13 @@ fn op_remove(id: &str) -> Result<Value> {
     commit(sites().into_iter().filter(|x| x.id != s.id).collect(), false)?;
     stop_app(id);
     M.apps.lock().unwrap().remove(id);
-    let _ = std::fs::remove_dir_all(paths::site_logs(id));
-    let _ = std::fs::remove_dir_all(paths::envs(id));
+    for dir in [paths::site_logs(id), paths::envs(id)] {
+        // Windows 는 방금 끝난 앱과 Caddy 가 파일을 놓기 전에는 지우지 못함
+        let end = Instant::now() + Duration::from_secs(5);
+        while std::fs::remove_dir_all(&dir).is_err() && dir.exists() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
     Ok(json!({"removed": id}))
 }
 
