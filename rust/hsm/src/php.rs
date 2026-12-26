@@ -136,9 +136,8 @@ fn ask() -> Result<Ask> {
     let json_part = out.rsplit_once("@@").map(|(_, b)| b).unwrap_or(&out);
     match serde_json::from_str::<Value>(json_part) {
         Ok(Value::Object(mut m)) => {
-            // Windows 의 php.ini 예시는 extension_dir = "ext". PHP 는 php.exe 폴더에서 찾음
-            if let Some(ext) = text(&m, "ext").filter(|_| WIN) {
-                m.insert("ext".into(), json!(join(&parent(&exe), &ext)));
+            if WIN && !text(&m, "ext").is_some_and(|d| Path::new(&d).is_absolute() && is_dir(&d)) {
+                m.insert("ext".into(), json!(join(&parent(&exe), "ext")));
             }
             m.insert("binary".into(), json!(exe));
             m.insert("iniDir".into(), json!(folder));
@@ -189,7 +188,11 @@ fn ini_target(a: &Ask) -> String {
     }
     match text(a, "ini") {
         Some(ini) => pyp(&ini),
-        None => join(&text(a, "iniDir").or_else(|| text(a, "path")).unwrap_or_default(), "php.ini"),
+        None => {
+            // Windows 의 PHP 는 path 가 비어 있음. php.exe 는 자기 폴더의 php.ini 를 읽음
+            let home = || text(a, "binary").filter(|_| WIN).map(|b| parent(&b));
+            join(&text(a, "iniDir").or_else(|| text(a, "path")).or_else(home).unwrap_or_default(), "php.ini")
+        }
     }
 }
 
@@ -335,6 +338,16 @@ fn set_value(text: &str, key: &str, value: &str) -> String {
     format!("{}\n{line}\n", text.trim_end_matches(py_space)).trim_start_matches(py_space).to_string()
 }
 
+/// Windows 의 php.ini 예시처럼 extension_dir 이 "ext" 이거나 없으면, php.exe 와 달리 Apache 의 PHP 는 확장을 찾지 못함
+fn with_ext_dir(text: &str, home: &str) -> String {
+    let now = Regex::new(r#"(?m)^[ \t]*extension_dir[ \t]*=[ \t]*"?([^"\r\n]*)"#).unwrap();
+    let dir = join(home, "ext");
+    if now.captures_iter(text).last().is_some_and(|m| Path::new(&m[1]).is_absolute()) || !is_dir(&dir) {
+        return text.to_string();
+    }
+    set_value(text, "extension_dir", &format!("\"{}\"", slash(&dir)))
+}
+
 fn fullmatch(pattern: &str, v: &str) -> bool {
     Regex::new(&format!("^(?:{pattern})$")).unwrap().is_match(v)
 }
@@ -395,7 +408,22 @@ fn op_php_connect(args: &Map<String, Value>) -> Result<Value> {
             }
         }
     }
-    apache::commit_locked(vec![(conf, c.text())])?;
+    let mut new = Vec::new();
+    if WIN {
+        // PHPIniDir 이 없으면 Apache 의 PHP 는 php.exe 옆의 php.ini 를 읽지 않음. 직접 정해 둔 다른 폴더는 그대로 둠
+        let home = parent(module);
+        let old = apache::php_module()?.map(|m| parent(&m));
+        if ini_dir()?.is_none_or(|d| old.is_some_and(|o| resolve(&o) == resolve(&d))) {
+            c.set("PHPIniDir", Some(&quote(&slash(&home))?), None)?;
+        }
+        let ini = join(&home, "php.ini");
+        if exists(&ini) {
+            let text = with_ext_dir(&apache::read(&ini)?, &home);
+            new.push((ini, text));
+        }
+    }
+    new.push((conf, c.text()));
+    apache::commit_locked(new)?;
     Ok(json!({"module": apache::php_module()?}))
 }
 
@@ -436,6 +464,12 @@ fn toggle(a: &Ask, name: &str, on: bool) -> Result<Vec<(String, String)>> {
         match new.iter_mut().find(|(p, _)| *p == path) {
             Some(e) => e.1 = text,
             None => new.push((path, text)),
+        }
+    }
+    if on && WIN {
+        let home = parent(&text(a, "binary").unwrap_or_default());
+        for (_, text) in &mut new {
+            *text = with_ext_dir(text, &home);
         }
     }
     Ok(new)

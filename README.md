@@ -161,6 +161,8 @@ hsm cert_forget cert=/Users/me/certs/local.crt trash=true
 
 Apache는 Homebrew 위치에서 찾습니다. 다른 곳에 설치했으면 `config.json`의 `httpd`와 `httpdConf`에 실행 파일과 설정 파일의 절대 경로를 적습니다. 맥에 들어 있는 Apache(`/usr/sbin/httpd`)는 관리자 권한이 필요해 다루지 않습니다.
 
+윈도우에서 서비스로 등록하지 않은 Apache(압축만 푼 것)는 앱이 직접 켭니다. 이 Apache는 PC를 다시 켜면 자동으로 켜지지 않으므로 「Apache · PHP 설정」에서 「시작」을 누릅니다. 0.12.2부터 있습니다.
+
 ## 도움말 메뉴
 
 「도움말」 메뉴의 「사용법」을 누르면 [사용법 페이지](https://hossam.kr/apps/hossam-site-manager/manual.html)가 기본 브라우저에서 열립니다. 0.11.0부터 있습니다.
