@@ -146,6 +146,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -160,9 +161,14 @@ jobs:
             rm -f artifacts/hossam-site-manager-windows-x64.zip
           fi
           ls artifacts
+      # 파일이 빠진 릴리스가 보이는 순간이 없게 초안으로 만들어 모두 올린 뒤 공개함
       - run: |
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --draft
+          # 앱의 업데이트 확인이 읽는 목록 파일(버전, 바뀐 점, 크기, SHA-256)
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
+          python3 window/tools/release_manifest.py "$GITHUB_REF_NAME" artifacts notes.md
           gh release upload "$GITHUB_REF_NAME" artifacts/* --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
         env:
           GH_TOKEN: ${{ github.token }}

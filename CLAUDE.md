@@ -28,7 +28,7 @@ GitHub Actions(`.github/workflows/build.yml`)는 push한 커밋 메시지에 `bu
 3. 브랜치와 태그를 한 명령으로 함께 push함: `git push --atomic origin main v0.6.1`
 4. 릴리스 워크플로가 끝나면 릴리스에 맥 zip(`hossam-site-manager-macos-arm64.zip`)과 윈도우 zip(`hossam-site-manager-windows-x64.zip`)이 붙었는지 봄
 
-5. 릴리스에 `latest.json`이 붙었는지 봄. 앱의 업데이트 확인이 이 파일만 읽으므로 없으면 새 버전을 찾지 못함. 워크플로가 올리지 않았거나 릴리스 글을 손으로 고쳤으면 아래로 다시 만들어 올림
+5. 릴리스에 `latest.json`이 붙었는지 봄. 앱의 업데이트 확인이 이 파일만 읽으므로 없으면 새 버전을 찾지 못함. 워크플로가 함께 올림. 릴리스 글을 나중에 손으로 고치면 목록 파일의 바뀐 점과 어긋나므로 아래로 다시 만들어 올림
 
 ```sh
 gh release download v0.6.1 -p '*.zip' -D 릴리스폴더
