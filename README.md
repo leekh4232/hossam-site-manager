@@ -261,6 +261,7 @@ codex mcp add hsm -- "/Applications/Hossam Site Manager.app/Contents/MacOS/hsm" 
 - 시작한 뒤 30초 안에 응답해야 합니다. `/healthz` 주소로 확인합니다. 이 주소가 없어도 괜찮습니다.
 - 파일을 저장할 폴더는 `DATA_DIR`, 비밀 파일을 둘 폴더는 `SECRETS_DIR`로 받습니다.
 - Express와 Hono는 사이트 폴더에서 `npm ci`(`package-lock.json`이 없으면 `npm install`)를 실행하므로 그 폴더의 `node_modules`가 새로 설치됩니다.
+- 정적 사이트와 PHP 사이트, 앱에서 추가한 가상 호스트는 `.env`, `.git`처럼 점으로 시작하는 파일과 폴더를 열어 주지 않습니다. `/.well-known`은 엽니다. Flask·Express·Hono 사이트에서는 `.env`로 시작하는 이름, `.git`, `.DS_Store`만 막습니다. 다른 이름으로 직접 건 심볼릭 링크는 막지 못합니다.
 - 자동 재시작은 `.py`, `.js`, `.mjs`, `.cjs`, `.ts`, HTML과 템플릿 파일, `requirements.txt`, `package.json`, `.env`만 봅니다. 앱이 이런 파일을 스스로 만든다면 `DATA_DIR` 폴더에 저장해야 거듭 다시 시작하지 않습니다.
 
 PHP 사이트는 직접 설치한 Apache가 이 컴퓨터 안에서만 여는 포트로 실행하고, 앞에서 Caddy가 받아 넘깁니다. 코드를 바꾸면 재시작 없이 반영됩니다. 환경 변수는 `$_SERVER`로 읽습니다.
@@ -301,6 +302,7 @@ TypeScript 프로젝트는 두 방법으로 실행합니다.
 맥은 `~/Library/Application Support/hossam-site-manager`, 윈도우는 `%APPDATA%\hossam-site-manager`입니다.
 
 - `sites.json`: 사이트 설정입니다. 비밀번호는 해시로만 저장합니다.
+- `sites.json.bak`: 마지막으로 잘 저장한 사이트 설정의 사본입니다. `sites.json`이 깨지거나 없어지면 이 사본에서 되살리고 창에 알립니다. 깨진 원본은 `sites.json.broken-<시각>`으로 남깁니다.
 - `certs.json`: 만들거나 가져온 CA와 발급한 인증서의 파일 경로입니다. 키 내용은 들어 있지 않으며, 이 파일이 없어도 사이트는 그대로 열립니다.
 - `secrets/<이름>`: 앱의 비밀 파일입니다. 사이트를 삭제해도 남습니다.
 - `feedback-draft.json`: 「불편한 점 보내기」에서 쓰던 글입니다. 등록하면 지웁니다.

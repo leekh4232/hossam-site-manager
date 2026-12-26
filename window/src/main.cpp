@@ -12,7 +12,9 @@
 
 #include <QApplication>
 #include <QCryptographicHash>
+#include <QDir>
 #include <QIcon>
+#include <QMessageBox>
 #include <QTimer>
 #include <QTranslator>
 
@@ -36,10 +38,18 @@ int main(int argc, char *argv[]) {
     // 잠금 파일로 막으므로 앱이 바빠 소켓 연결이 늦어도 둘째 실행이 뚫리지 않음
     QString data = Backend::dataDir();
     QString name = "hsm-" + QCryptographicHash::hash(data.toUtf8(), QCryptographicHash::Sha256).toHex().left(12);
-    std::unique_ptr<Instance> instance = acquire(name, checkUpdate ? "check-update" : "open", data);
-    if (!instance)
-        return 0;
     app.setApplicationName(TITLE);
+    QString problem;
+    std::unique_ptr<Instance> instance = acquire(name, checkUpdate ? "check-update" : "open", data, &problem);
+    if (!instance) {
+        if (problem.isEmpty())
+            return 0;
+        const QString text = QStringLiteral("데이터 폴더에 쓸 수 없어 열지 못했습니다.\n\n폴더: %1\n까닭: %2\n\n폴더의 권한과 디스크의 남은 자리를 확인한 뒤 다시 열어 주세요.")
+                                 .arg(QDir::toNativeSeparators(data), problem);
+        std::fprintf(stderr, "%s\n", qUtf8Printable(text));
+        QMessageBox::critical(nullptr, TITLE, text);
+        return 1;
+    }
 #ifndef Q_OS_MACOS
     // 맥은 묶음의 icon.icns 가 Dock 에 쓰이므로 512px 그림을 읽어 메모리에 두지 않음
     app.setWindowIcon(QIcon(":/icon.png"));

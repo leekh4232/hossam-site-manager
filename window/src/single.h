@@ -37,5 +37,6 @@ private:
 };
 
 // 첫 실행이면 Instance 를, 이미 실행 중이면 그쪽에 message 를 보내고 nullptr 를 돌려줌
-// folder 는 맥에서 잠금과 소켓을 둘 폴더. Windows 는 쓰지 않음
-std::unique_ptr<Instance> acquire(QString name, const QByteArray &message = "open", const QString &folder = QString());
+// folder 는 데이터 폴더. 맥은 잠금과 소켓도 여기에 둠. 이 폴더에 쓸 수 없으면 nullptr 를 돌려주고 problem 에 까닭을 적음
+std::unique_ptr<Instance> acquire(QString name, const QByteArray &message = "open", const QString &folder = QString(),
+                                  QString *problem = nullptr);

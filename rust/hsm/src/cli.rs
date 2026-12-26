@@ -129,6 +129,9 @@ fn run(args: &[String]) -> Result<i32> {
         ["manager", "start"] => {
             client::start_up()?;
             println!("관리자가 켜져 있음");
+            if let Some(text) = crate::util::notice() {
+                println!("{text}");
+            }
         }
         ["manager", "stop"] => {
             client::shut_down()?;

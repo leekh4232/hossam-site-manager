@@ -159,10 +159,56 @@ fn apply(sites: &[Site], strict: bool) -> Result<()> {
 /// 새 목록을 적용하고 저장함. 적용이 실패하면 저장하지 않아 이전 상태가 그대로 남음
 fn commit(new: Vec<Site>) -> Result<()> {
     apply(&new, true)?;
-    let list: Vec<Value> = new.iter().map(|s| Value::Object(s.to_map())).collect();
-    util::write_json(&paths::sites(), &Value::Array(list))?;
+    let list = Value::Array(new.iter().map(|s| Value::Object(s.to_map())).collect());
+    util::write_json(&paths::sites(), &list)?;
+    keep_backup(&list);
     *M.sites.lock().unwrap() = new;
     Ok(())
+}
+
+/// 사본을 남기지 못해도 사이트를 다루는 데는 문제가 없어 기록만 함
+fn keep_backup(list: &Value) {
+    if let Err(e) = util::write_json(&paths::sites_backup(), list) {
+        eprintln!("사이트 목록의 사본을 남기지 못함: {e}");
+    }
+}
+
+/// 파일의 사이트 목록. 바깥 Err 는 읽지 못함(권한 등), 안쪽 None 은 깨짐
+fn read_sites(path: &Path) -> std::io::Result<Option<Vec<Site>>> {
+    std::fs::read(path).map(|b| serde_json::from_slice(&b).ok())
+}
+
+/// sites.json 을 읽음. 깨졌으면 원본의 이름을 바꿔 남기고, 마지막으로 잘 읽힌 사본에서 되살려 알림
+fn load_sites() -> Result<Vec<Site>> {
+    let path = paths::sites();
+    let backup = read_sites(&paths::sites_backup());
+    let what = match read_sites(&path) {
+        Ok(Some(list)) => {
+            if !matches!(&backup, Ok(Some(b)) if *b == list) {
+                keep_backup(&serde_json::to_value(&list)?);
+            }
+            return Ok(list);
+        }
+        Ok(None) => format!("사이트 목록(sites.json)이 깨져 있어 원본을 {} 로 남겨 둠.", util::set_aside(&path)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // 처음 켰거나 등록한 사이트가 없었음
+            if matches!(&backup, Ok(Some(b)) if b.is_empty()) || matches!(&backup, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+                return Ok(Vec::new());
+            }
+            "사이트 목록(sites.json)이 없어짐.".to_string()
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let (list, then) = match backup {
+        Ok(Some(list)) => {
+            util::write_json(&path, &serde_json::to_value(&list)?)?;
+            let n = list.len();
+            (list, format!("마지막으로 잘 읽힌 사본에서 사이트 {n}개를 되살림. 최근에 바꾼 것이 빠졌는지 확인"))
+        }
+        _ => (Vec::new(), "되살릴 사본이 없어 빈 목록으로 시작함. 사이트 폴더는 그대로 있으니 다시 추가하거나 남겨 둔 원본을 고쳐 씀".to_string()),
+    };
+    util::notify(&format!("{what} {then}\n데이터 폴더: {}", util::data().display()));
+    Ok(list)
 }
 
 fn replace(s: &Site) -> Result<()> {
@@ -386,7 +432,7 @@ fn patched(s: &Map<String, Value>, args: &Map<String, Value>) -> Result<Map<Stri
 fn op_list() -> Result<Value> {
     // autostart: 트레이에서 바꾼 자동 시작을 창의 체크 상자가 따라가게 함(창의 NEEDS.md)
     // apps: 설치되어 있지 않은 앱의 「…로 열기」 단추를 창이 막게 함
-    Ok(json!({"version": crate::VERSION, "sites": sites().iter().map(view).collect::<Vec<_>>(), "apache": apache::listing(), "autostart": crate::autostart::enabled(), "apps": crate::editor::apps_view()}))
+    Ok(json!({"version": crate::VERSION, "sites": sites().iter().map(view).collect::<Vec<_>>(), "apache": apache::listing(), "autostart": crate::autostart::enabled(), "apps": crate::editor::apps_view(), "notice": util::notice()}))
 }
 
 /// 편집 화면용. 환경 변수 값까지 돌려줌
@@ -651,6 +697,12 @@ pub fn call(name: &str, args: &Map<String, Value>) -> Result<Value> {
         let _g = (!READ_ONLY.contains(&name)).then(lock);
         return site_call(name, args).unwrap();
     }
+    if name == "notice" {
+        // 창이 보여 준 뒤에는 다시 알리지 않게 지움
+        let text = util::notice();
+        let _ = std::fs::remove_file(paths::notice());
+        return Ok(json!({"text": text}));
+    }
     type Call = fn(&str, &Map<String, Value>) -> Option<Result<Value>>;
     let modules: [Call; 8] = [
         crate::apache::call,
@@ -730,7 +782,7 @@ fn watch_code() {
 pub fn start() {
     {
         let _g = lock();
-        match util::read_json(&paths::sites(), json!([])).and_then(|v| Ok(serde_json::from_value::<Vec<Site>>(v)?)) {
+        match load_sites() {
             Ok(list) => *M.sites.lock().unwrap() = list,
             Err(e) => {
                 let why = format!("{} 를 읽지 못해 사이트를 다루지 않음: {e}", paths::sites().display());
@@ -746,6 +798,9 @@ pub fn start() {
         }
     }
     std::thread::spawn(watch_code);
+    if let Err(e) = apache::hide_in_vhosts() {
+        eprintln!("가상 호스트에 숨김 규칙을 넣지 못함: {e}");
+    }
     loop {
         match caddy::ensure() {
             Ok(()) => break,

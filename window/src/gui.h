@@ -161,6 +161,7 @@ private:
     void boot();
     void toFront();
     void news();
+    void showNotice();
     void lost(const QString &message);
     QString dropped(const QMimeData *data) const;
     void request(const QString &name, const QJsonObject &args);

@@ -157,7 +157,8 @@ bool Backend::frozen() {
 
 QJsonValue Backend::post(const QString &name, const QJsonObject &args, int timeout) {
     QFile tokenFile(dataDir() + "/token");
-    QByteArray token = tokenFile.open(QIODevice::ReadOnly) ? tokenFile.readAll() : QByteArray();
+    // 깨진 토큰의 줄바꿈이 머리글을 끊지 않게 첫 줄만 씀. 틀린 토큰이면 관리자가 파일을 되돌려 두어 다음 요청부터 됨
+    QByteArray token = tokenFile.open(QIODevice::ReadOnly) ? tokenFile.readLine().trimmed() : QByteArray();
     QTcpSocket sock;
     sock.connectToHost(QStringLiteral("127.0.0.1"), port());
     // 방화벽 설정에 따라 닫힌 포트가 거절 대신 시간 초과로 끝나기도 함. 둘 다 꺼진 것으로 봄
@@ -215,10 +216,15 @@ QJsonValue Backend::post(const QString &name, const QJsonObject &args, int timeo
 
 bool Backend::isUp() {
     try {
-        post("list");
+        post("ping");
         return true;
     } catch (const ConnectionError &) {
         return false;
+    } catch (const HsmError &e) {
+        // ping 을 모르는 0.12.2 까지의 관리자가 떠 있음(업데이트 직후)
+        if (QString::fromUtf8(e.what()).startsWith(QStringLiteral("없는 명령")))
+            return true;
+        throw;
     }
 }
 
@@ -347,6 +353,10 @@ void Backend::updateInstall(const QString &path) {
 
 void Backend::updateSkip(const QString &version) {
     post("update_skip", {{"version", version}});
+}
+
+QString Backend::notice() {
+    return post("notice").toObject().value("text").toString();
 }
 
 QString Backend::updateError() {

@@ -816,6 +816,8 @@ void Window::refresh() {
     inBackground(this, [] { return Backend::post("list").toObject(); },
                  [this](const QJsonObject &d) {
                      setVersion(d["version"].toString());
+                     if (d["notice"].isString() && isVisible())
+                         showNotice();
                      // 트레이에서 자동 시작을 바꾸면 따라감(hsm 이 list 답에 autostart 를 넣을 때. NEEDS.md)
                      if (d["autostart"].isBool() && autoStart->isEnabled())
                          showAutostart(d["autostart"].toBool());
@@ -826,6 +828,13 @@ void Window::refresh() {
                      }
                      showSites(d["sites"].toArray(), d["apache"]);
                  }, [this](const QString &m) { lost(m); });
+}
+
+void Window::showNotice() {
+    inBackground(this, [] { return Backend::notice(); }, [this](const QString &text) {
+        if (!text.isEmpty())
+            QMessageBox::warning(this, "확인해 주세요", text);
+    }, [](const QString &) {});
 }
 
 void Window::lost(const QString &message) {

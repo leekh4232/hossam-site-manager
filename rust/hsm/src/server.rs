@@ -42,23 +42,45 @@ fn wait_shutdown() {
     }
 }
 
+/// 토큰 파일이 없거나 깨졌으면(64자 16진수가 아님) 새로 만듦
 fn token() -> util::Result<String> {
-    let path = paths::token();
-    if !path.exists() {
-        let mut bytes = [0u8; 32];
-        getrandom::fill(&mut bytes).map_err(|e| HsmError(format!("난수를 만들지 못함: {e}")))?;
-        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        util::write_private(&path, &hex)?;
+    let saved = std::fs::read(paths::token()).ok().and_then(|b| String::from_utf8(b).ok());
+    if let Some(t) = saved.filter(|t| t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit())) {
+        return Ok(t);
     }
-    Ok(format!("Bearer {}", std::fs::read_to_string(path)?))
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| HsmError(format!("난수를 만들지 못함: {e}")))?;
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    save_token(&hex)?;
+    Ok(hex)
+}
+
+/// 깨진 파일은 이름을 바꿔 남기고 token 을 씀. 빈 파일은 남길 것이 없음
+fn save_token(token: &str) -> util::Result<()> {
+    let path = paths::token();
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
+        util::set_aside(&path)?;
+    }
+    util::write_private(&path, token)
+}
+
+/// 관리자가 떠 있는 동안 토큰 파일이 깨지거나 사라지면 창과 명령이 관리자를 끌 수도 없으므로, 틀린 요청이 오면 되돌려 둠
+fn restore_token(token: &str) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    if std::fs::read(paths::token()).ok().as_deref() != Some(token.as_bytes())
+        && let Err(e) = save_token(token)
+    {
+        eprintln!("토큰 파일을 되돌리지 못함: {e}");
+    }
 }
 
 /// `hsm run`. 포트를 먼저 잡아, 관리자가 둘 떠서 같은 사이트를 건드리는 일을 막음
 pub fn serve() -> util::Result<()> {
     util::ensure_data_dir()?;
-    let token = token()?;
     let port = util::config().port;
     let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| HsmError(format!("포트 {port} 를 열지 못함: {e}")))?;
+    let token = token()?;
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             no_inherit(&stream);
@@ -151,7 +173,8 @@ fn handle(mut stream: TcpStream, token: &str) -> std::io::Result<()> {
     let mut body = vec![0u8; if size > MAX_BODY { 0 } else { size }];
     reader.read_exact(&mut body)?;
     // 토큰은 현재 사용자만 읽는 파일에 있어, 웹 페이지나 다른 사용자는 부르지 못함. 길이가 달라도 끝까지 비교함
-    if !same(auth.as_bytes(), token.as_bytes()) {
+    if !same(auth.as_bytes(), format!("Bearer {token}").as_bytes()) {
+        restore_token(token);
         return reply(&mut stream, 401, &json!({"error": "접속 확인이 필요함"}));
     }
     if size > MAX_BODY {
@@ -169,6 +192,10 @@ fn handle(mut stream: TcpStream, token: &str) -> std::io::Result<()> {
         return reply(&mut stream, 400, &json!({"error": "요청은 JSON 객체여야 함"}));
     };
     let name = path.trim_start_matches('/');
+    if name == "ping" {
+        // 떠 있는지만 봄. 사이트 목록을 읽지 못해도 답함
+        return reply(&mut stream, 200, &json!({}));
+    }
     if name == "shutdown" {
         reply(&mut stream, 200, &json!({}))?;
         request_shutdown();

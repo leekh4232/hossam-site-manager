@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 
 use crate::proc::{Spec, run_dir};
-use crate::sites::Site;
+use crate::sites::{Kind, Site};
 use crate::tls::read_ca;
 use crate::util::{self, HsmError, Result, WIN, paths};
 
@@ -174,6 +174,32 @@ fn tag(s: &Site) -> Result<String> {
     Ok(format!("{}_{}", s.id, &util::sha256_hex(&std::fs::read(cert)?)[..12]))
 }
 
+/// 이름 앞에 끼어도 맥의 HFS+ 디스크가 없는 셈 치는 글자
+const IGNORED: &str = r"\x{200c}-\x{200f}\x{202a}-\x{202e}\x{206a}-\x{206f}\x{feff}";
+
+/// 점으로 시작하는 파일과 폴더(.env, .git 등)를 404 로 막음. /.well-known 은 엶.
+/// 맥과 Windows 의 디스크는 대소문자를 가리지 않아, 이름을 그대로 견주는 file_server 의 hide 로는 막히지 않음.
+/// Flask·Express·Hono 는 앱이 점으로 시작하는 주소를 스스로 만들 수 있어 .git, .env*, .DS_Store 만 막음
+fn hidden(s: &Site) -> Value {
+    let files = s.is_static() || s.kind == Kind::Php;
+    let mut paths = if files {
+        let open = format!(r"(?i)^(?:\.|\*|(?:[/\\](?:\.well-known|[{IGNORED}]*(?:[^./\\{IGNORED}][^/\\]*)?))*)$");
+        vec![json!({"not": [{"path_regexp": {"pattern": open}}]})]
+    } else {
+        let spaced = |name: &str| name.chars().map(|c| format!("[{IGNORED}]*{c}")).collect::<String>();
+        // 합친 글자 ﬅ·ﬆ 도 맥에서는 st 와 같음
+        let ds_store = spaced("ds_") + &format!(r"(?:{}|[\x{{fb05}}\x{{fb06}}])", spaced("st")) + &spaced("ore");
+        let names = format!(r"{}[^/\\]*|(?:{}|{})[{IGNORED}]*(?:[. :][^/\\]*)?", spaced("env"), spaced("git"), ds_store);
+        vec![json!({"path_regexp": {"pattern": format!(r"(?i)(?:^|[/\\])[{IGNORED}]*\.(?:{names})(?:[/\\]|$)")}})]
+    };
+    if WIN {
+        // 짧은 이름(8.3). .git 은 GIT~1 로도 열림. 정적 사이트는 Caddy 도 스스로 막음
+        let base = if files { r"[^/\\.]{1,6}" } else { r"(?:gi|en|ds)[^/\\.]{0,4}" };
+        paths.push(json!({"path_regexp": {"pattern": format!(r"(?i)(?:^|[/\\]){base}~[0-9]+(?:\.[^/\\]{{0,3}})?(?:[. :][^/\\]*)?(?:[/\\]|$)")}}));
+    }
+    json!({"handler": "subroute", "routes": [{"match": paths, "handle": [{"handler": "static_response", "status_code": 404}]}]})
+}
+
 pub fn build(sites: &[Site]) -> Result<Value> {
     let (mut servers, mut logs, mut certs) = (Map::new(), Map::new(), Vec::new());
     for s in sites {
@@ -191,9 +217,10 @@ pub fn build(sites: &[Site]) -> Result<Value> {
                 "accounts": [{"username": a.user, "password": a.hash}],
                 "hash": {"algorithm": "bcrypt"}, "hash_cache": {}, "realm": "restricted"}}}));
         }
+        handle.push(hidden(s));
         handle.push(json!({"handler": "request_body", "max_size": s.max_body_mb * 1024 * 1024}));
         if s.is_static() {
-            handle.push(json!({"handler": "file_server", "root": s.site_root().to_string_lossy(), "hide": [".git", ".env*", ".DS_Store"]}));
+            handle.push(json!({"handler": "file_server", "root": s.site_root().to_string_lossy()}));
         } else {
             handle.push(json!({"handler": "reverse_proxy", "upstreams": [{"dial": format!("127.0.0.1:{}", s.inner_port.unwrap_or(0)), "max_requests": s.max_concurrent}]}));
         }

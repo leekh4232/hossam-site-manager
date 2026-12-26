@@ -6,6 +6,7 @@
 #include <QLocalSocket>
 #include <QLockFile>
 #include <QRegularExpression>
+#include <QTemporaryFile>
 #include <QThread>
 
 #ifdef Q_OS_WIN
@@ -83,32 +84,48 @@ void Instance::read(QLocalSocket *sock) {
         handler_(data);
 }
 
-std::unique_ptr<Instance> acquire(QString name, const QByteArray &message, const QString &folder) {
+// 폴더에 쓸 수 없는 까닭. 쓸 수 있으면 빈 글
+static QString cannotWrite(const QString &folder) {
+    QTemporaryFile probe(folder + "/write-test-XXXXXX");
+    return probe.open() ? QString() : probe.errorString();
+}
+
+std::unique_ptr<Instance> acquire(QString name, const QByteArray &message, const QString &folder, QString *problem) {
+    if (!folder.isEmpty() && !QDir(folder).exists()) {
+        QDir().mkpath(folder);
+#ifdef Q_OS_MACOS
+        QFile::setPermissions(folder, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+#endif
+    }
+    const QString why = folder.isEmpty() ? QString() : cannotWrite(folder);
 #ifdef Q_OS_MACOS
     if (!folder.isEmpty()) {
-        if (!QDir(folder).exists()) {
-            QDir().mkpath(folder);
-            QFile::setPermissions(folder, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-        }
         int fd = ::open(QFile::encodeName(folder + "/" + name + ".lock").constData(), O_RDWR | O_CREAT, 0600);
         QString path = folder + "/" + name + ".sock";
         if (QFile::encodeName(path).size() < 104)  // 유닉스 소켓 경로의 한계. 넘으면 임시 폴더를 씀
             name = path;
-        if (fd < 0 || ::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        const bool taken = fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) != 0;
+        if (taken || !why.isEmpty() || fd < 0) {
             if (fd >= 0)
                 ::close(fd);
-            notify(name, message);
+            // 이미 떠 있는 창이 있으면 그 창이 답함
+            if (!(taken && notify(name, message)) && problem)
+                *problem = why;
             return nullptr;
         }
         return std::make_unique<Instance>(name, nullptr, fd);
     }
-#else
-    Q_UNUSED(folder);
 #endif
     auto lock = std::make_unique<QLockFile>(QDir(QDir::tempPath()).filePath(name + ".lock"));
     lock->setStaleLockTime(0);  // 오래됐다는 이유로는 풀지 않음. 잠근 프로세스가 없을 때만 풂
     if (!lock->tryLock(0)) {
-        notify(name, message);
+        if (!notify(name, message) && problem)
+            *problem = why;
+        return nullptr;
+    }
+    if (!why.isEmpty()) {
+        if (problem)
+            *problem = why;
         return nullptr;
     }
     return std::make_unique<Instance>(name, std::move(lock), -1);

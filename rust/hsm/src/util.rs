@@ -93,6 +93,10 @@ pub mod paths {
 
     pub fn config() -> PathBuf { data().join("config.json") }
     pub fn sites() -> PathBuf { data().join("sites.json") }
+    /// 마지막으로 잘 읽거나 저장한 sites.json 의 사본
+    pub fn sites_backup() -> PathBuf { data().join("sites.json.bak") }
+    /// 창과 명령줄이 사용자에게 알릴 글. 창이 보여 주면 지움
+    pub fn notice() -> PathBuf { data().join("notice.txt") }
     pub fn certs() -> PathBuf { data().join("certs.json") }
     pub fn token() -> PathBuf { data().join("token") }
     pub fn logs() -> PathBuf { data().join("logs") }
@@ -160,9 +164,33 @@ pub fn write_private(path: &Path, text: &str) -> Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    opts.open(&tmp)?.write_all(text.as_bytes())?;
+    let mut f = opts.open(&tmp)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()?; // 이름을 바꾼 직후 전원이 끊겨도 빈 파일이 남지 않게 함
+    drop(f);
     std::fs::rename(&tmp, path)?;
     Ok(())
+}
+
+/// 읽지 못하는 파일의 이름을 바꿔 남겨 둠. 바꾼 이름을 돌려줌
+pub fn set_aside(path: &Path) -> std::io::Result<String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let stamp = utc_iso(now_secs())[..19].replace(['-', ':'], "");
+    let kept = (0..).map(|n| format!("{name}.broken-{stamp}{}", if n == 0 { String::new() } else { format!("-{n}") })).find(|k| !path.with_file_name(k).exists()).unwrap();
+    std::fs::rename(path, path.with_file_name(&kept))?;
+    Ok(kept)
+}
+
+/// 창과 명령줄이 알릴 글을 남김. 관리자를 다시 켜도 창이 보여 줄 때까지 남음
+pub fn notify(text: &str) {
+    eprintln!("{text}");
+    if let Err(e) = write_private(&paths::notice(), text) {
+        eprintln!("알릴 글을 남기지 못함: {e}");
+    }
+}
+
+pub fn notice() -> Option<String> {
+    std::fs::read_to_string(paths::notice()).ok().filter(|t| !t.is_empty())
 }
 
 /// Python 의 json.dumps(value, ensure_ascii=False, indent=2) + "\n" 과 같은 꼴
@@ -332,14 +360,19 @@ pub fn append_log(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn cannot_write(e: std::io::Error) -> HsmError {
+    HsmError(format!("데이터 폴더에 쓸 수 없음: {} ({e})", data().display()))
+}
+
 /// 데이터 폴더를 현재 사용자만 읽게 함
 pub fn ensure_data_dir() -> Result<()> {
-    std::fs::create_dir_all(data())?;
+    let made = std::fs::create_dir_all(data());
     #[cfg(unix)]
-    {
+    let made = made.and_then(|_| {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(data(), std::fs::Permissions::from_mode(0o700))?;
-    }
+        std::fs::set_permissions(data(), std::fs::Permissions::from_mode(0o700))
+    });
+    made.map_err(cannot_write)?;
     if WIN {
         // Windows 는 모드 비트가 없어 상속을 끊고 사용자와 SYSTEM(S-1-5-18)만 남김
         let _ = only_me(data(), "(OI)(CI)F");
