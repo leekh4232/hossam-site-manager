@@ -93,7 +93,9 @@ fn site_commands() {
     assert!(e.at("data/logs/app").exists());
     e.hsm(&["remove", "app"]);
     assert_eq!((get(app, "/").0, site(&e, "app")), (0, Value::Null));
-    assert!(!e.at("data/logs/app").exists() && !e.at("data/envs/app").exists() && e.at("app/server.js").exists());
+    let left: Vec<_> = ["data/logs/app", "data/envs/app"].iter().filter_map(|d| std::fs::read_dir(e.at(d)).ok()).flatten().flatten().map(|f| (f.path(), std::fs::remove_file(f.path()), std::fs::read_to_string(f.path()).unwrap_or_default())).collect();
+    assert!(left.is_empty(), "{left:?}");
+    assert!(e.at("app/server.js").exists());
 }
 
 fn kill_owner(port: &str) {
