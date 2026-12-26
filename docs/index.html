@@ -21,7 +21,7 @@
 <body>
 <header class="container nav">
   <a class="nav__brand" href="/"><img src="img/icon.png" width="256" height="256" alt="">Hossam Site Manager</a>
-  <nav class="nav__links" aria-label="주요 메뉴"><a href="#ai">AI로 쓰기</a><a href="#apache">Apache와 PHP</a><a href="#fix">문제 해결</a><a href="#install">설치</a></nav>
+  <nav class="nav__links" aria-label="주요 메뉴"><a href="manual.html">사용법</a><a href="#ai">AI로 쓰기</a><a href="#apache">Apache와 PHP</a><a href="#fix">문제 해결</a><a href="#install">설치</a></nav>
 </header>
 <main>
 <section class="hero">
@@ -29,7 +29,7 @@
     <div class="hero__text">
       <h1>내 컴퓨터의 사이트를 한 창에서</h1>
       <p class="lead">HTML, Flask, Express, Hono, PHP 사이트를 띄우고 Apache까지 관리합니다. Claude Code나 Codex에 말로 시켜도 됩니다.</p>
-      <div class="actions"><a class="btn btn--primary" id="download" href="https://github.com/leekh4232/hossam-site-manager/releases/latest/download/hossam-site-manager-macos-arm64.zip">맥용 내려받기</a><a class="btn" href="#install">설치 방법</a></div>
+      <div class="actions"><a class="btn btn--primary" id="download" href="https://github.com/leekh4232/hossam-site-manager/releases/latest/download/hossam-site-manager-macos-arm64.zip">맥용 내려받기</a><a class="btn" href="manual.html">사용법 보기</a><a class="btn" href="#install">설치 방법</a></div>
     </div>
     <img class="shot" src="img/main-dark.webp" width="1840" height="1464" alt="다섯 사이트의 상태와 주소, 시작과 중지 버튼이 보이는 관리 창" fetchpriority=high>
   </div>
@@ -167,6 +167,7 @@
 <section class="install" id="install">
   <div class="container">
     <h2>무료로 내려받기</h2>
+    <p>설치부터 HTTPS까지 그림을 보며 따라 하려면 <a href="manual.html">사용법</a>을 봅니다.</p>
     <div class="install__grid">
       <div><h3>맥</h3><ul><li>Apple 칩(M1 이후) 맥에서 실행됩니다.</li><li>압축을 풀어 응용 프로그램 폴더로 옮깁니다.</li><li>맥이 막으면 시스템 설정의 「개인정보 보호 및 보안」에서 「그래도 열기」를 누릅니다.</li><li>Homebrew로도 설치합니다. <code>brew install --cask leekh4232/tap/hossam-site-manager</code></li></ul><a class="btn" href="https://github.com/leekh4232/hossam-site-manager/releases/latest/download/hossam-site-manager-macos-arm64.zip">맥용 파일</a></div>
       <div><h3>윈도우</h3><ul><li>윈도우 11 x64에서 시험했습니다.</li><li>압축을 풀고 <code>Hossam Site Manager.exe</code>를 실행합니다.</li><li>SmartScreen 창이 뜨면 「추가 정보」, 「실행」을 차례로 누릅니다.</li><li>트레이 아이콘은 처음에 작업 표시줄의 숨겨진 아이콘(^) 안에 들어갑니다.</li></ul><a class="btn" href="https://github.com/leekh4232/hossam-site-manager/releases/latest/download/hossam-site-manager-windows-x64.zip">윈도우용 파일</a></div>

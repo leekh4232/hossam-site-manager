@@ -109,7 +109,7 @@ footer { padding-block: var(--space-xl); border-top: var(--rule-hair) solid var(
 
   .fix > .text, .fix figure:nth-of-type(1), .fix figure:nth-of-type(2), .fix aside { grid-column: 1 / -1; }
   .pair--flip > :first-child { order: 2; }
-  .nav__links a:not(:last-child) { display: none; }
+  .nav__links a:not(:last-child, [href="manual.html"]) { display: none; }
 }
 @media (max-width: 40rem) {
   .tabs { flex-wrap: nowrap; overflow-x: auto; }
