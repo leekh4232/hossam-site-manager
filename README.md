@@ -52,24 +52,60 @@ AI는 도구 설명을 읽는 데도 토큰을 씁니다. 짧은 일 하나만 �
 
 ## 설치
 
-[릴리스 페이지](https://github.com/leekh4232/hossam-site-manager/releases/latest)에서 내려받습니다.
-
-### 맥
-
-- `hossam-site-manager-macos-arm64.zip`을 풀어 앱을 응용 프로그램 폴더로 옮깁니다. 다른 곳에 두면 자동 업데이트가 안 될 수 있습니다.
-- 처음 열 때 맥이 막으면 시스템 설정의 「개인정보 보호 및 보안」에서 「그래도 열기」를 누릅니다.
-- Apple 칩(M1 이후) 맥에서만 실행됩니다.
-
 ### Homebrew로 설치
 
-맥에서는 [Homebrew](https://brew.sh/)로도 설치할 수 있습니다. 서명이 없는 앱이라 처음 열기 전에 둘째 명령을 한 번 실행합니다. 이 명령은 macOS의 확인 절차를 건너뛰므로 믿을 수 있을 때만 씁니다.
+맥에서 권장하는 방법임. [Homebrew](https://brew.sh/)가 없으면 터미널에서 아래 명령으로 먼저 설치하고, 끝에 나오는 「Next steps」의 명령까지 실행함
+
+```sh
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+```
+
+이어서 앱을 설치함. 서명이 없는 앱이라 처음 열기 전에 둘째 명령을 한 번 실행함. 이 명령은 macOS의 확인 절차를 건너뛰므로 이 방법으로 받은 앱에만 써야 함
 
 ```sh
 brew install --cask leekh4232/tap/hossam-site-manager
 xattr -dr com.apple.quarantine "/Applications/Hossam Site Manager.app"
 ```
 
-### 윈도우
+직접 받은 앱이 「응용 프로그램」 폴더에 있으면 설치가 멈춤. 앱을 끝내고 휴지통으로 옮긴 뒤 다시 설치함. 설정은 남음
+
+### Scoop으로 설치
+
+윈도우에서 권장하는 방법임. [Scoop](https://scoop.sh/)이 없으면 PowerShell을 관리자 권한이 아닌 보통 창으로 열어 먼저 설치함. 첫 줄은 내 계정에서 설치 스크립트를 실행할 수 있게 하는 설정임
+
+```powershell
+Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+Invoke-RestMethod -Uri https://get.scoop.sh | Invoke-Expression
+```
+
+이어서 앱 목록을 추가하고 앱을 설치함. 목록을 받을 때 Git이 필요하며, 이미 있으면 첫 줄은 건너뜀. 설치한 앱은 시작 메뉴의 「Scoop Apps」에서 엶
+
+```powershell
+scoop install git
+scoop bucket add hossam https://github.com/leekh4232/scoop-bucket
+scoop install hossam/hossam-site-manager
+```
+
+직접 받은 앱을 쓰고 있었다면 앱을 끝내고 Scoop으로 설치한 뒤 이전 파일을 지움. 설정은 그대로 이어짐. 자동 시작과 AI(MCP) 등록은 새 앱에서 다시 함
+
+### 업데이트와 삭제
+
+- 맥 업데이트: 앱 안의 자동 업데이트
+- 맥 삭제: `brew uninstall --cask hossam-site-manager`
+- 윈도우 업데이트: 앱을 완전히 끝낸 뒤 `scoop update`, `scoop update hossam-site-manager` 실행. 앱 안의 자동 업데이트도 가능
+- 윈도우 삭제: `scoop uninstall hossam-site-manager`
+
+지우기 전에 자동 시작과 AI(MCP) 등록을 끄고 앱을 끝냄. 설정은 지워지지 않음
+
+### 맥에서 직접 내려받기
+
+[릴리스 페이지](https://github.com/leekh4232/hossam-site-manager/releases/latest)에서 내려받습니다.
+
+- `hossam-site-manager-macos-arm64.zip`을 풀어 앱을 응용 프로그램 폴더로 옮깁니다. 다른 곳에 두면 자동 업데이트가 안 될 수 있습니다.
+- 처음 열 때 맥이 막으면 시스템 설정의 「개인정보 보호 및 보안」에서 「그래도 열기」를 누릅니다.
+- Apple 칩(M1 이후) 맥에서만 실행됩니다.
+
+### 윈도우에서 직접 내려받기
 
 - 0.6.1부터 윈도우용도 맥과 같은 Rust·Qt 판으로 나옵니다.
 - `hossam-site-manager-windows-x64.zip`을 풀어 `Hossam Site Manager` 폴더를 원하는 곳에 두고 안에 있는 `Hossam Site Manager.exe`를 실행합니다.
