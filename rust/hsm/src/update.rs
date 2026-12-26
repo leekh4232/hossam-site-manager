@@ -243,9 +243,7 @@ pub fn remove_leftovers() {
 
 fn remove_leftovers_of(target: &Path) {
     for tail in [".old", ".new"] {
-        let mut name = target.as_os_str().to_os_string();
-        name.push(tail);
-        let left = PathBuf::from(name);
+        let left = util::with_tail(target, tail);
         // 이 프로그램이 든 폴더만 지움
         if left.join(BINARY).is_file() {
             let _ = std::fs::remove_dir_all(&left);

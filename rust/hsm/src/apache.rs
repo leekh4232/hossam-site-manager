@@ -260,14 +260,13 @@ impl Staged {
                 return Ok(s);
             }
         }
-        let mut name = s.path.as_os_str().to_os_string();
-        name.push(".hsm-tmp");
-        let mut f = match std::fs::File::create(&name) {
+        let tmp = util::with_tail(&s.path, ".hsm-tmp");
+        let mut f = match std::fs::File::create(&tmp) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Ok(s), // 파일만 고칠 수 있는 폴더
             Err(e) => return Err(e),
         };
-        s.tmp = Some(name.into());
+        s.tmp = Some(tmp);
         f.write_all(&s.bytes)?;
         #[cfg(unix)]
         {

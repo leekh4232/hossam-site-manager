@@ -201,9 +201,7 @@ fn stage_private(path: &Path, text: &str) -> Result<Staged> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".tmp");
-    let tmp = path.with_file_name(name);
+    let tmp = with_tail(path, ".tmp");
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -227,11 +225,16 @@ pub fn set_aside(path: &Path) -> std::io::Result<String> {
     Ok(kept)
 }
 
-/// 마지막으로 잘 읽거나 저장한 내용의 사본. sites.json → sites.json.bak
-fn backup_of(path: &Path) -> PathBuf {
+/// 이름 끝에 글자를 붙인 경로. sites.json → sites.json.bak
+pub fn with_tail(path: &Path, tail: &str) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
-    name.push(".bak");
+    name.push(tail);
     name.into()
+}
+
+/// 마지막으로 잘 읽거나 저장한 내용의 사본
+fn backup_of(path: &Path) -> PathBuf {
+    with_tail(path, ".bak")
 }
 
 /// 사본을 남기지 못해도 하던 일에는 문제가 없어 기록만 함
@@ -339,10 +342,23 @@ pub fn no_window(cmd: &mut Command) {
     let _ = cmd;
 }
 
+/// 띄운 명령과, 표준 출력과 오류를 합쳐 끝까지 읽는 스레드
+pub fn spawn_merged(mut c: Command) -> std::io::Result<(std::process::Child, std::thread::JoinHandle<Vec<u8>>)> {
+    let (mut reader, writer) = std::io::pipe()?;
+    c.stdout(writer.try_clone()?).stderr(writer);
+    let child = c.spawn()?;
+    drop(c); // 부모 쪽 쓰기 끝을 닫아야 자식이 끝날 때 읽기가 끝남
+    let out = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut reader, &mut buf);
+        buf
+    });
+    Ok((child, out))
+}
+
 /// 명령을 실행해 (종료 코드, 표준 출력과 오류를 합친 글)을 돌려줌. Python 의 util.run 과 같은 약속:
 /// 실행하지 못하면 127, timeout 초 안에 끝나지 않으면 죽이고 124
 pub fn run(cmd: &[&str], cwd: Option<&Path>, env: &[(&str, &str)], timeout: f64, input: Option<&str>) -> (i32, String) {
-    use std::io::Read;
     use std::process::Stdio;
     let Some((program, args)) = cmd.split_first() else { return (127, "빈 명령".into()) };
     let mut c = Command::new(program);
@@ -352,28 +368,17 @@ pub fn run(cmd: &[&str], cwd: Option<&Path>, env: &[(&str, &str)], timeout: f64,
     }
     child_env(&mut c, env);
     no_window(&mut c);
-    let (mut reader, writer) = match std::io::pipe() {
-        Ok(p) => p,
+    c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
+    let (mut child, out) = match spawn_merged(c) {
+        Ok(v) => v,
         Err(e) => return (127, e.to_string()),
     };
-    let Ok(writer2) = writer.try_clone() else { return (127, "파이프를 만들지 못함".into()) };
-    c.stdout(writer).stderr(writer2).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
-    let mut child = match c.spawn() {
-        Ok(ch) => ch,
-        Err(e) => return (127, e.to_string()),
-    };
-    drop(c); // 부모 쪽 쓰기 끝을 닫아야 자식이 끝날 때 읽기가 끝남
     if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
         let text = text.to_string();
         std::thread::spawn(move || {
             let _ = stdin.write_all(text.as_bytes());
         });
     }
-    let out = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = reader.read_to_end(&mut buf);
-        buf
-    });
     let end = Instant::now() + Duration::from_secs_f64(timeout);
     let code = loop {
         match child.try_wait() {
@@ -457,9 +462,7 @@ pub fn append_log(path: &Path, text: &str) -> Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     if std::fs::metadata(path).map(|m| m.len() > 5 * 1024 * 1024).unwrap_or(false) {
-        let mut old = path.as_os_str().to_os_string();
-        old.push(".1");
-        std::fs::rename(path, old)?;
+        std::fs::rename(path, with_tail(path, ".1"))?;
     }
     let mut opts = std::fs::OpenOptions::new();
     opts.create(true).append(true);

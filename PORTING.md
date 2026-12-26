@@ -482,6 +482,12 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 - `sites.json` 이 깨졌으면 원본을 `sites.json.broken-<시각>` 으로 남기고 `sites.json.bak`(저장할 때마다 남기는 사본)에서 되살린 뒤 알림(0.12.3부터). 권한 등으로 읽지 못하면 사이트 명령을 모두 그 까닭으로 거절함(Python 은 빈 목록으로 시작해, 사이트를 하나 더하면 망가진 파일을 덮어씀)
 - 점으로 시작하는 파일과 폴더를 막는 규칙(0.12.3부터): 정적·PHP 는 `/.well-known` 말고 모두, 앱은 `.env*`·`.git`·`.DS_Store` 를 Caddy 의 `path_regexp` 로 막음(`caddy.rs` `hidden`). hsm-sites.conf 와 hsm-vhosts.conf 의 가상 호스트에는 `LocationMatch` 를 넣어 Python 판의 파일과 다름. 옛 hsm-vhosts.conf 에는 관리자가 켜질 때 한 번 넣음(`apache.rs` `hide_in_vhosts`)
 - 맥의 Apache 신호(0.12.3부터): `httpd -k` 대신 PID 의 실행 파일을 확인하고 직접 보냄
+- 0.12.3 뒤에 고친 것(Python 판에는 옮기지 않음)
+  - 저장: 임시 파일에 먼저 쓰고, 적용이나 저장이 실패하면 이전 상태로 되돌림. Apache 의 문제는 PHP 사이트를 켤 때만 막음
+  - `certs.json` 도 `.bak` 사본에서 되살림(`util.rs` `load_kept`). `config.json` 은 BOM 을 떼고 읽고, 틀린 줄을 알림
+  - hsm-sites.conf 의 `<Directory>` 는 `[`·`*`·`?` 를 `[[]` 처럼 묶고 `SetEnv` 의 `\` 는 `\\` 로 적음
+  - Apache·PHP 설정은 옆에 다 쓴 뒤 바꿔 넣음(맥은 rename, Windows 는 `ReplaceFileW`). 다시 읽히기 전에 늘 `httpd -t` 로 검사함
+  - PHP 사이트의 `app.log` 는 30초마다 보고 5MB 를 넘으면 `app.log.1` 로 넘김
 - `hsm`(인자 없음): 묶음 밖 빌드면 「관리 창 실행 파일이 없음」 오류(Python 은 소스에서 창을 띄움)
 - 「앱 종료」 뒤 트레이를 다시 보이려면 관리 창을 열어야 함(Python 판은 트레이 앱을 다시 실행)
 - Apache·PHP 파일을 읽고 쓰다 난 OS 오류: Python 은 500 「관리자 오류: [Errno …]」, Rust 는 400 과 Rust 의 오류 글
@@ -505,7 +511,7 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 ### 빌드
 
 - 빌드: `cargo build --release` → `target\release\hsm.exe` 가 생김(오류 없음)
-- 단위 시험: `cargo test --release` → 모두 통과. `rust/hsm/tests/manager.rs` 는 빌드한 hsm 을 임시 데이터 폴더로 실제로 띄워 봄
+- 단위 시험: `cargo test --release` → 모두 통과. `rust/hsm/tests/` 의 시험은 빌드한 hsm 을 임시 데이터 폴더로 실제로 띄워 봄(도구는 `common/mod.rs`). `actions.rs` 는 Homebrew 의 Apache·PHP 와 Windows 서비스를 쓰므로 GitHub Actions 에서 브랜치를 빌드할 때만 돎
 
 ### 관리자와 사이트
 

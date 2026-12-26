@@ -150,20 +150,10 @@ pub fn run_tree(cmd: &[&str], cwd: Option<&Path>, env: &[(&str, &str)], timeout:
         use std::os::unix::process::CommandExt;
         c.process_group(0);
     }
-    let spawned = std::io::pipe().and_then(|(reader, writer)| {
-        c.stdout(writer.try_clone()?).stderr(writer);
-        Ok((reader, c.spawn()?))
-    });
-    drop(c); // 부모 쪽 쓰기 끝을 닫아야 자식이 끝날 때 읽기가 끝남
-    let (mut reader, mut child) = match spawned {
+    let (mut child, out) = match util::spawn_merged(c) {
         Ok(v) => v,
         Err(e) => return (127, e.to_string()),
     };
-    let out = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut reader, &mut buf);
-        buf
-    });
     let end = Instant::now() + timeout;
     let code = loop {
         match child.try_wait() {

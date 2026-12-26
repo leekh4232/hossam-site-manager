@@ -234,16 +234,15 @@ QJsonValue postOnce(const QString &name, const QJsonObject &args, int timeout) {
 }
 
 QJsonValue Backend::post(const QString &name, const QJsonObject &args, int timeout) {
-    try {
+    // 토큰 파일이 깨져 있었으면 첫 요청 뒤에 관리자가 되돌려 둠
+    for (int i = 0; i < 2; ++i) {
         try {
             return postOnce(name, args, timeout);
         } catch (const Unauthorized &) {
-            return postOnce(name, args, timeout);  // 토큰 파일이 깨져 있었으면 관리자가 되돌려 둠
         }
-    } catch (const Unauthorized &) {
-        throw HsmError(QStringLiteral("포트 %1 을(를) 다른 사용자나 다른 데이터 폴더의 관리자가 쓰고 있습니다. %2 에 {\"port\": %3} 처럼 다른 포트를 적고 앱을 다시 열어 주세요.")
-                           .arg(port()).arg(QDir::toNativeSeparators(dataDir() + "/config.json")).arg(port() < 65000 ? port() + 10 : 4480));
     }
+    throw HsmError(QStringLiteral("포트 %1 을(를) 다른 사용자나 다른 데이터 폴더의 관리자가 쓰고 있습니다. %2 에 {\"port\": %3} 처럼 다른 포트를 적고 앱을 다시 열어 주세요.")
+                       .arg(port()).arg(QDir::toNativeSeparators(dataDir() + "/config.json")).arg(port() < 65000 ? port() + 10 : 4480));
 }
 
 bool Backend::isUp() {

@@ -141,7 +141,9 @@ private Q_SLOTS:
         f.seek(0);
         f.write("\xEF\xBB\xBF" + text);
         f.close();
-        QVERIFY(Backend::isUp());
+        bool up = false;
+        inBackground(this, [] { return Backend::isUp(); }, [&up](bool b) { up = b; }, [](const QString &) {});
+        QTRY_VERIFY_WITH_TIMEOUT(up, 10000);
     }
 
     void installing_ignores_close() {
