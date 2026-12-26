@@ -82,7 +82,8 @@ def serve() -> None:
     threading.Thread(target=manager.start, daemon=True).start()
     while not done.wait(1 if WIN else None):  # Windows 는 끝없이 기다리면 신호를 받지 못함
         pass
+    # 사이트를 모두 끈 뒤에 포트를 놓음. 먼저 놓으면 「모두 끔」으로 본 쪽이 아직 도는 사이트를 보게 됨
+    manager.stop()
     server.shutdown()
     server.server_close()
-    manager.stop()
     sys.stdout.flush()
