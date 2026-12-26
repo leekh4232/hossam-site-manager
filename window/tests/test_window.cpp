@@ -1,13 +1,19 @@
 // 관리 창의 동작. 관리자 대신 정해 둔 답을 주는 서버를 띄우고 화면 없이(offscreen) 돌림
 #include "gui.h"
 #include "gui_apache.h"
+#include "gui_certs.h"
+#include "gui_mcp.h"
 #include "theme.h"
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDropEvent>
 #include <QFile>
 #include <QJsonDocument>
 #include <QMessageBox>
+#include <QMimeData>
+#include <QPlainTextEdit>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTabWidget>
@@ -98,6 +104,30 @@ std::shared_ptr<QString> answerNext(QObject *owner, QMessageBox::StandardButton 
     });
     timer->start(20);
     return text;
+}
+
+// 다음에 뜨는 모달 창에 할 일. 하고 나면 창을 닫음
+std::shared_ptr<bool> withDialog(QObject *owner, std::function<bool(QDialog *)> look) {
+    auto seen = std::make_shared<bool>(false);
+    auto *timer = new QTimer(owner);
+    QObject::connect(timer, &QTimer::timeout, owner, [seen, timer, look] {
+        auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (d && look(d)) {
+            timer->stop();
+            *seen = true;
+            d->reject();
+        }
+    });
+    timer->start(20);
+    return seen;
+}
+
+bool shows(QWidget *in, const QString &text) {
+    for (QLabel *l : in->findChildren<QLabel *>()) {
+        if (l->text().contains(text))
+            return true;
+    }
+    return false;
 }
 
 const Release RELEASE{"9.9.9", "새 기능", "https://example.invalid/x.zip", 1, "0"};
@@ -330,6 +360,160 @@ private Q_SLOTS:
         answerNext(this, QMessageBox::Yes);
         QTest::keyClick(&d, Qt::Key_Escape);
         QVERIFY(!d.isVisible());
+    }
+
+    void log_follows_and_finds() {
+        fake->answers["logs"] = QJsonObject{{"text", "하나 beta\n둘\n셋 beta\n넷"}};
+        QJsonObject flask = site("blog", "running");
+        flask["kind"] = "flask";
+        LogDialog d(nullptr, flask);
+        d.show();
+        QTRY_COMPARE(d.view->blockCount(), 4);
+        d.word->setText("beta");
+        QTest::keyClick(d.word, Qt::Key_Return);
+        QCOMPARE(d.view->textCursor().blockNumber(), 2);  // 최근 기록부터
+        find(&d, "이전")->click();
+        QCOMPARE(d.view->textCursor().blockNumber(), 0);
+        find(&d, "다음")->click();
+        QCOMPARE(d.view->textCursor().blockNumber(), 2);
+        find(&d, "다음")->click();
+        QCOMPARE(d.view->textCursor().blockNumber(), 0);  // 끝에 닿으면 처음부터
+        d.word->setText("없는 글자");
+        find(&d, "이전")->click();
+        QVERIFY(!d.missing->text().isEmpty());
+        fake->answers["logs"] = QJsonObject{{"text", "둘\n셋 beta\n넷\n다섯"}};
+        QTRY_COMPARE(d.view->blockCount(), 5);
+        fake->answers["logs"] = QJsonObject{{"text", "GET / 200"}};
+        d.kind->setCurrentIndex(1);
+        QTRY_COMPARE(d.view->toPlainText(), QString("GET / 200"));
+        QCOMPARE(fake->calls.last().second["kind"].toString(), QString("access"));
+    }
+
+    void share_shows_both_addresses() {
+        QString sha = QStringList(32, "AB").join(":");
+        fake->answers["share"] = QJsonObject{{"url", "https://192.168.0.5:8443/"}, {"ca", QJsonObject{{"url", "http://192.168.0.5:8080/ca.crt"}, {"sha256", sha}}}};
+        Window w;
+        w.show();
+        QTRY_VERIFY(find(&w, "QR 코드"));
+        auto seen = withDialog(&w, [&](QDialog *d) {
+            int pictures = 0;
+            for (QLabel *l : d->findChildren<QLabel *>())
+                pictures += !l->pixmap().isNull();
+            return pictures == 2 && shows(d, "https://192.168.0.5:8443/") && shows(d, "/ca.crt") && shows(d, sha.left(48));
+        });
+        find(&w, "QR 코드")->click();
+        QTRY_VERIFY(*seen);
+        fake->errors["share"] = "다른 기기 접속을 켜야 함";
+        find(&w, "QR 코드")->click();
+        QTRY_COMPARE(w.note->text(), QString("다른 기기 접속을 켜야 함"));
+    }
+
+    void dropped_folder_opens_form() {
+        fake->answers["detect"] = QJsonObject{{"dir", data.path()}, {"id", "dropped"}, {"kind", "static"}};
+        Window w;
+        w.show();
+        QTRY_VERIFY(w.add->isEnabled());
+        auto drop = [&w](const QList<QUrl> &urls) {
+            QMimeData mime;
+            mime.setUrls(urls);
+            QDragEnterEvent enter(QPointF(50, 50), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            enter.setAccepted(false);
+            QApplication::sendEvent(&w, &enter);
+            QDropEvent event(QPointF(50, 50), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(&w, &event);
+            return enter.isAccepted();
+        };
+        QVERIFY(!drop({QUrl::fromLocalFile(data.filePath("config.json"))}));  // 파일은 받지 않음
+        auto seen = withDialog(&w, [](QDialog *d) {
+            auto *e = dynamic_cast<EditDialog *>(d);
+            return e && e->id->text() == "dropped";
+        });
+        QVERIFY(drop({QUrl::fromLocalFile(data.path())}));
+        QTRY_VERIFY(*seen);
+        QCOMPARE(fake->count("detect"), 1);
+    }
+
+    void other_apps_and_claude_are_called() {
+        QJsonObject broken = site("blog", "error");
+        broken["message"] = "멈춤";
+        fake->answers["list"] = QJsonObject{{"sites", QJsonArray{broken}}, {"apps", QJsonObject{{"claude", true}, {"chatgpt", false}}}};
+        Window w;
+        w.show();
+        QTRY_VERIFY(find(&w, "ChatGPT로 열기") && !find(&w, "ChatGPT로 열기")->isEnabled());
+        find(&w, "VS Code로 열기")->click();
+        find(&w, "Claude Desktop으로 열기")->click();
+        find(&w, "Claude에게 맡기기")->click();
+        QTRY_VERIFY(fake->count("open_vscode") == 1 && fake->count("open_app") == 1 && fake->count("open_claude") == 1);
+        for (const auto &c : fake->calls) {
+            if (c.first.startsWith("open_"))
+                QCOMPARE(c.second["dir"].toString(), QString("/tmp"));
+        }
+    }
+
+    void quit_all_asks_and_tells_failure() {
+        Window w;
+        w.show();
+        QTRY_VERIFY(find(&w, "중지"));
+        auto asked = answerNext(&w, QMessageBox::No);
+        find(&w, "모두 끄고 닫기")->click();
+        QVERIFY(asked->contains("모든 사이트"));
+        QVERIFY(w.isEnabled());
+        answerNext(&w, QMessageBox::Yes);
+        find(&w, "모두 끄고 닫기")->click();  // 시험에는 hsm 이 없어 실패함
+        QTRY_VERIFY(w.isEnabled() && !w.note->text().isEmpty());
+        QVERIFY(w.isVisible());
+    }
+
+    void autostart_failure_returns_checkbox() {
+        fake->answers["autostart_state"] = QJsonObject{{"enabled", false}};
+        Window w;
+        w.show();
+        QTRY_VERIFY(find(&w, "중지"));
+        w.autoStart->click();
+        QTRY_VERIFY(!w.note->text().isEmpty());
+        QTRY_VERIFY(w.autoStart->isEnabled() && !w.autoStart->isChecked());
+    }
+
+    void mcp_registers_and_tells_failure() {
+        QJsonArray command{"/x/hsm", "mcp"};
+        auto target = [](const QString &key, const QString &label, const QJsonValue &current) {
+            return QJsonObject{{"key", key}, {"label", label}, {"exe", "/bin/" + key}, {"current", current}};
+        };
+        fake->answers["mcp_targets"] = QJsonObject{{"command", command}, {"targets", QJsonArray{target("claude", "Claude Code", {}), target("codex", "Codex", QJsonArray{"old"})}}};
+        fake->answers["mcp_register"] = QJsonObject{{"errors", QJsonArray{"Codex: 쓰지 못함"}}};
+        McpDialog d(nullptr);
+        d.show();
+        QTRY_VERIFY(d.go->isEnabled());
+        auto asked = answerNext(&d, QMessageBox::Yes);
+        d.go->click();
+        QVERIFY(asked->contains("Codex: old"));
+        QTRY_VERIFY(d.result->text().contains("Claude Code: 등록함") && d.result->text().contains("Codex: 실패"));
+        QCOMPARE(fake->count("mcp_register"), 1);
+    }
+
+    void certificates_dialog_applies_and_shares() {
+        fake->answers["certs"] = QJsonObject{{"cas", QJsonArray{QJsonObject{{"name", "ca"}, {"cert", "/c/ca.crt"}, {"expires", "2030-01-01"}, {"trust", "no"}}}},
+                                             {"certs", QJsonArray{QJsonObject{{"name", "web"}, {"cert", "/c/web.crt"}, {"expires", "2030-01-01"}, {"daysLeft", 500}}}}};
+        fake->answers["share"] = QJsonObject{{"url", "https://192.168.0.5:8443/"}};
+        CertsDialog d(nullptr);
+        d.show();
+        QTRY_VERIFY(shows(&d, "500일 남음"));
+        for (const auto &[text, name] : {std::pair<QString, QString>{"신뢰 등록", "ca_trust"}, {"적용", "cert_apply"}}) {
+            QPushButton *b = nullptr;
+            QTRY_VERIFY((b = find(&d, text)) && b->isEnabled());
+            b->click();
+            QTRY_COMPARE(fake->count(name), 1);
+        }
+        auto seen = withDialog(&d, [](QDialog *x) { return shows(x, "https://192.168.0.5:8443/"); });
+        QPushButton *qr = nullptr;
+        for (QPushButton *b : d.findChildren<QPushButton *>()) {
+            if (b->text().contains("QR"))
+                qr = b;
+        }
+        QVERIFY(qr);
+        QTRY_VERIFY(qr->isEnabled());
+        qr->click();
+        QTRY_VERIFY(*seen);
     }
 
     void cleanup() { fake.reset(); }
