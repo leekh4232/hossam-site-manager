@@ -32,6 +32,7 @@ hsm mcp
 항목은 이름=값으로 씀. 예: hsm add blog kind=static dir=. port=8080 lan=true
 객체는 JSON 으로 씀.   예: hsm update blog 'tls={{\"cert\":\"/경로/cert.pem\",\"key\":\"/경로/key.pem\"}}'
 배열도 JSON 으로 씀.   예: hsm cert_issue ca=/경로/ca.crt name=local dir=certs 'hosts=[\"localhost\",\"192.168.0.1~254\"]' site=blog
+윈도우 PowerShell 5 는 JSON 의 큰따옴표를 지우므로 앞에 \\ 를 붙임. 예: 'hosts=[\\\"localhost\\\"]'
 바꿀 수 있는 항목: {}",
         lines.join("\n"),
         items.join(", ")

@@ -331,11 +331,16 @@ try {{
         Move-Item -LiteralPath $old -Destination $app
         throw '새 프로그램을 제자리에 놓지 못해 원래 것으로 되돌림'
     }}
-    Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+    $done = $true
 }} catch {{
     Set-Content -LiteralPath {error} -Value $_.Exception.Message -Encoding UTF8
 }}
 Start-Process -FilePath "$app\{BINARY}"
+# 방금 끝난 프로그램 파일은 몇 초 동안 지워지지 않기도 하므로 다시 해 봄. 바꾸지 못했으면 남은 것이 원래 프로그램일 수 있어 두고 감
+for ($i = 0; $done -and $i -lt 60 -and (Test-Path -LiteralPath $old); $i++) {{
+    if ($i) {{ Start-Sleep -Milliseconds 500 }}
+    Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+}}
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 "#,
         app = ps(&s(folder)),
