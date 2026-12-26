@@ -120,6 +120,54 @@ pub fn kill_tree(pid: u32, grace: f64) {
     }
 }
 
+/// 오래 걸리는 명령(패키지 설치)을 돌려 (종료 코드, 나온 글)을 돌려줌. util::run 과 달리 cancelled 가 참이 되거나
+/// 시간이 지나면 명령이 띄운 자식까지 끔. npm·pip 은 자식을 여럿 띄워 본체만 끄면 설치가 계속됨
+pub fn run_tree(cmd: &[&str], cwd: Option<&Path>, env: &[(&str, &str)], timeout: Duration, cancelled: &dyn Fn() -> bool) -> (i32, String) {
+    let mut c = Command::new(cmd[0]);
+    c.args(&cmd[1..]).stdin(Stdio::null());
+    if let Some(dir) = cwd {
+        c.current_dir(dir);
+    }
+    util::child_env(&mut c, env);
+    util::no_window(&mut c);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        c.process_group(0);
+    }
+    let spawned = std::io::pipe().and_then(|(reader, writer)| {
+        c.stdout(writer.try_clone()?).stderr(writer);
+        Ok((reader, c.spawn()?))
+    });
+    drop(c); // 부모 쪽 쓰기 끝을 닫아야 자식이 끝날 때 읽기가 끝남
+    let (mut reader, mut child) = match spawned {
+        Ok(v) => v,
+        Err(e) => return (127, e.to_string()),
+    };
+    let out = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut reader, &mut buf);
+        buf
+    });
+    let end = Instant::now() + timeout;
+    let code = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break exit_code(status).unwrap_or(1),
+            Ok(None) if !cancelled() && Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let why = if cancelled() { "멈춤".to_string() } else { format!("{}초 안에 끝나지 않음: {}", timeout.as_secs(), cmd[0]) };
+                // 끝난 본체를 거두지 않으면 그룹에 좀비가 남아 kill_tree 가 끝까지 기다림
+                let pid = child.id();
+                let reap = std::thread::spawn(move || child.wait());
+                kill_tree(pid, if WIN { 0.0 } else { 2.0 });
+                let _ = reap.join();
+                return (124, why);
+            }
+        }
+    };
+    (code, util::decode_output(&out.join().unwrap_or_default()))
+}
+
 struct Inner {
     wanted: bool,
     state: ProcState,
@@ -340,12 +388,31 @@ pub fn cleanup_orphans() {
             let line = if WIN {
                 util::powershell(&format!("(Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\").CommandLine")).1
             } else {
-                util::run(&["ps", "-o", "command=", "-p", &pid.to_string()], None, &[], 30.0, None).1
+                // 언어 설정이 없으면 ps 가 한글 경로를 \M-… 로 바꿔 적어 matcher 와 맞지 않음
+                util::run(&["ps", "-ww", "-o", "command=", "-p", &pid.to_string()], None, &[("LC_ALL", "en_US.UTF-8")], 30.0, None).1
             };
             if line.contains(&matcher) {
                 kill_tree(pid, if WIN { 0.0 } else { 5.0 });
             }
         }
         let _ = std::fs::remove_file(&path);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// 취소하면 명령이 띄운 자식까지 끝남(S5)
+    #[test]
+    fn cancel_stops_children() {
+        let began = Instant::now();
+        let mark = format!("6{}", std::process::id());
+        let script = format!("sleep {mark} & sleep {mark}");
+        let (code, why) = run_tree(&["/bin/sh", "-c", &script], None, &[], Duration::from_secs(60), &|| began.elapsed() > Duration::from_millis(300));
+        assert_eq!((code, why.as_str()), (124, "멈춤"));
+        assert!(!util::run(&["ps", "-axo", "command="], None, &[], 30.0, None).1.contains(&format!("sleep {mark}")));
+        assert_eq!(run_tree(&["/bin/sh", "-c", "echo a; echo b >&2; exit 3"], None, &[], Duration::from_secs(60), &|| false), (3, "a\nb\n".into()));
+        assert_eq!(run_tree(&["/bin/sleep", "9"], None, &[], Duration::from_millis(100), &|| false).0, 124);
     }
 }

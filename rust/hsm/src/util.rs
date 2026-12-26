@@ -455,21 +455,19 @@ fn en_address(text: &str) -> Option<String> {
 
 /// PATH 에서 실행 파일을 찾음(Python 의 shutil.which). Windows 는 PATHEXT 의 확장자도 붙여 봄
 pub fn which(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
+    which_all(name).into_iter().find(|p| p.is_file())
+}
+
+/// PATH 에 있는 같은 이름의 것을 차례대로 모두. Windows 의 Store 별칭은 파일로 읽히지 않으므로 그 자리에 있는지만 봄
+pub fn which_all(name: &str) -> Vec<PathBuf> {
+    let Some(path) = std::env::var_os("PATH") else { return Vec::new() };
     let exts: Vec<String> = if WIN {
         std::env::var("PATHEXT").unwrap_or(".COM;.EXE;.BAT;.CMD".into()).split(';').map(|e| e.to_lowercase()).collect()
     } else {
         vec![String::new()]
     };
-    for dir in std::env::split_paths(&path) {
-        for ext in &exts {
-            let p = dir.join(format!("{name}{ext}"));
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    None
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    dirs.iter().flat_map(|d| exts.iter().map(move |e| d.join(format!("{name}{e}")))).filter(|p| p.symlink_metadata().is_ok()).collect()
 }
 
 /// 로컬의 평문 HTTP 요청 하나. (상태 코드, 본문). Connection: close 로 보내 끝까지 읽음

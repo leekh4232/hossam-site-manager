@@ -1,8 +1,9 @@
 //! Flask·Express·Hono 앱의 패키지를 설치하고 띄울 명령을 만듦. hsm/runtime.py 대응.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use crate::proc::Spec;
+use crate::proc::{self, Spec};
 use crate::sites::{Kind, Site, normpath};
 use crate::util::{self, HsmError, Result, WIN, home, paths};
 
@@ -43,6 +44,12 @@ fn python_candidates() -> Vec<PathBuf> {
         let mut v = newest(&local.join("Programs").join("Python"), "Python3*", "python.exe");
         v.extend(newest(&env_path("ProgramFiles", PathBuf::from(r"C:\Program Files")), "Python3*", "python.exe"));
         v.extend(newest(&home().join(".pyenv").join("pyenv-win").join("versions"), "3*", "python.exe"));
+        // 새 Python 설치 관리자, Scoop, uv
+        v.extend(newest(&local.join("Python"), "pythoncore-3*", "python.exe"));
+        v.push(home().join("scoop").join("apps").join("python").join("current").join("python.exe"));
+        v.extend(newest(&env_path("APPDATA", home().join("AppData").join("Roaming")).join("uv").join("python"), "cpython-3*", "python.exe"));
+        // PATH 의 것. Microsoft Store 의 별칭(WindowsApps)은 Store 판이 없으면 설치 안내만 하는 빈 파일인데, find 가 판을 물어 가려냄
+        v.extend(util::which_all("python"));
         return v;
     }
     let mut v: Vec<PathBuf> = ["/opt/homebrew/bin", "/usr/local/bin"]
@@ -51,6 +58,8 @@ fn python_candidates() -> Vec<PathBuf> {
         .collect();
     v.extend(newest(Path::new("/Library/Frameworks/Python.framework/Versions"), "3.*", "bin/python3"));
     v.extend(newest(&home().join(".pyenv").join("versions"), "3*", "bin/python3"));
+    v.extend(newest(&home().join(".local").join("share").join("uv").join("python"), "cpython-3*", "bin/python3"));
+    v.extend(util::which_all("python3"));
     v.push(PathBuf::from("/usr/bin/python3"));
     v
 }
@@ -85,7 +94,8 @@ fn find(name: &str, candidates: Vec<PathBuf>, args: &[&str], ok: impl Fn(i64, i6
     let configured = util::config().text(name).map(PathBuf::from);
     let list = configured.map(|c| vec![c]).unwrap_or(candidates);
     for path in list {
-        if !path.exists() {
+        // Store 의 별칭은 링크를 따라가면 읽지 못하므로 그 자리에 있는지만 봄
+        if path.symlink_metadata().is_err() {
             continue;
         }
         let exe = path.to_string_lossy().into_owned();
@@ -105,8 +115,8 @@ fn text(path: &Path) -> String {
     std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
 }
 
-fn must(what: &str, cmd: &[&str], cwd: Option<&Path>, env: &[(&str, &str)]) -> Result<()> {
-    let (code, out) = util::run(cmd, cwd, env, 600.0, None);
+fn must(what: &str, cmd: &[&str], cwd: Option<&Path>, env: &[(&str, &str)], cancelled: &dyn Fn() -> bool) -> Result<()> {
+    let (code, out) = proc::run_tree(cmd, cwd, env, Duration::from_secs(600), cancelled);
     if code != 0 {
         let t = out.trim();
         let tail: String = t.chars().rev().take(1500).collect::<Vec<_>>().into_iter().rev().collect();
@@ -115,21 +125,48 @@ fn must(what: &str, cmd: &[&str], cwd: Option<&Path>, env: &[(&str, &str)]) -> R
     Ok(())
 }
 
-/// 패키지 목록이나 실행 프로그램이 바뀌었을 때만 install 을 부름
-fn when_changed(env_dir: &Path, parts: &[&str], ready: bool, install: impl FnOnce() -> Result<()>) -> Result<()> {
+/// 패키지 목록이나 실행 프로그램이 바뀌었을 때만 install 을 부름.
+/// parts 는 설치한 뒤 다시 물음: npm install 은 package-lock.json 을 만들어 설치 앞뒤의 값이 다름
+fn when_changed(env_dir: &Path, parts: impl Fn() -> Vec<String>, install: impl FnOnce() -> Result<()>) -> Result<()> {
     let stamp = env_dir.join("installed");
-    let key = util::sha256_hex(parts.join("\0").as_bytes());
-    if ready && text(&stamp) == key {
+    let key = || util::sha256_hex(parts().join("\0").as_bytes());
+    if text(&stamp) == key() {
         return Ok(());
     }
     std::fs::create_dir_all(env_dir)?;
     let _ = std::fs::remove_file(&stamp);
     install()?;
-    std::fs::write(&stamp, key)?;
+    std::fs::write(&stamp, key())?;
     Ok(())
 }
 
-pub fn prepare(s: &Site, log: &dyn Fn(&str)) -> Result<Spec> {
+/// requirements.txt 와, 그 안의 -r·-c 가 가리키는 파일들의 내용. 어느 하나가 바뀌면 다시 설치함
+fn requirement_texts(file: &Path) -> Vec<String> {
+    fn add(file: &Path, seen: &mut Vec<PathBuf>, out: &mut Vec<String>) {
+        let file = normpath(file);
+        if seen.contains(&file) {
+            return;
+        }
+        let all = text(&file);
+        seen.push(file.clone());
+        for line in all.lines().map(str::trim) {
+            let rest = ["--requirement", "--constraint", "-r", "-c"].iter().find_map(|o| line.strip_prefix(o));
+            let Some(rest) = rest.map(|r| r.trim_start_matches([' ', '\t', '='])) else { continue };
+            let name = rest.split(" #").next().unwrap_or("").trim().trim_matches(['"', '\'']);
+            if !name.is_empty() && !name.contains("://") {
+                add(&file.parent().unwrap_or(Path::new("")).join(name), seen, out);
+            }
+        }
+        out.push(all);
+    }
+    let mut out = Vec::new();
+    add(file, &mut Vec::new(), &mut out);
+    out.reverse(); // requirements.txt 가 맨 앞
+    out
+}
+
+/// cancelled 가 참이 되면 설치를 멈추고 오류를 돌려줌
+pub fn prepare(s: &Site, log: &dyn Fn(&str), cancelled: &dyn Fn() -> bool) -> Result<Spec> {
     let folder = PathBuf::from(&s.dir);
     let env_dir = paths::envs(&s.id);
     let secrets = paths::secrets(&s.id);
@@ -159,10 +196,10 @@ pub fn prepare(s: &Site, log: &dyn Fn(&str)) -> Result<Spec> {
     if WIN {
         env.push(("HSM_STDIN_STOP".into(), "1".into()));
     }
-    if s.kind == Kind::Flask { flask(s, &folder, &env_dir, env, log) } else { node_app(s, &folder, &env_dir, env, log) }
+    if s.kind == Kind::Flask { flask(s, &folder, &env_dir, env, log, cancelled) } else { node_app(s, &folder, &env_dir, env, log, cancelled) }
 }
 
-fn flask(s: &Site, folder: &Path, env_dir: &Path, mut env: Vec<(String, String)>, log: &dyn Fn(&str)) -> Result<Spec> {
+fn flask(s: &Site, folder: &Path, env_dir: &Path, mut env: Vec<(String, String)>, log: &dyn Fn(&str), cancelled: &dyn Fn() -> bool) -> Result<Spec> {
     let (py, version) = find(
         "python",
         python_candidates(),
@@ -173,11 +210,12 @@ fn flask(s: &Site, folder: &Path, env_dir: &Path, mut env: Vec<(String, String)>
     let venv = env_dir.join("venv");
     let vpy = venv.join(if WIN { "Scripts/python.exe" } else { "bin/python" });
     let req = folder.join("requirements.txt");
-    let req_text = text(&req);
+    let req_texts = requirement_texts(&req);
+    let req_text = &req_texts[0];
     let install = || -> Result<()> {
         log(&format!("[hsm] Python {version} 가상 환경을 만들고 패키지를 설치함"));
         let _ = std::fs::remove_dir_all(&venv);
-        must("가상 환경 만들기", &[&py, "-m", "venv", &venv.to_string_lossy()], None, &[])?;
+        must("가상 환경 만들기", &[&py, "-m", "venv", &venv.to_string_lossy()], None, &[], cancelled)?;
         // requirements.txt 에 waitress 가 이미 있으면 고정판을 더하지 않음
         let has_waitress = req_text.lines().any(|l| {
             let t = l.trim_start().to_ascii_lowercase();
@@ -192,10 +230,24 @@ fn flask(s: &Site, folder: &Path, env_dir: &Path, mut env: Vec<(String, String)>
         if !has_waitress {
             cmd.push("waitress==3.0.2");
         }
-        must("패키지 설치", &cmd, Some(folder), &[])
+        // Windows 의 pip 은 목록을 시스템 코드 페이지로 읽어 UTF-8 한글 주석에서 멈춤. 다른 인코딩으로 쓴 파일은 그대로 둠
+        let utf8 = std::fs::read(&req).is_ok_and(|b| std::str::from_utf8(&b).is_ok());
+        must("패키지 설치", &cmd, Some(folder), if utf8 { &[("PYTHONUTF8", "1")] } else { &[] }, cancelled)
     };
-    when_changed(env_dir, &[&py, &version, &req_text], vpy.exists(), install)?;
+    let parts = || {
+        let mut v = vec![py.clone(), version.clone()];
+        v.extend(req_texts.iter().cloned());
+        if !vpy.exists() {
+            v.push("가상 환경 없음".into());
+        }
+        v
+    };
+    when_changed(env_dir, parts, install)?;
     let launcher = util::assets().join("hsm_launcher.py");
+    // Windows 의 파이프 출력은 시스템 코드 페이지라 로그의 한글이 깨지고 이모지 print 가 오류를 냄
+    if !env.iter().any(|(k, _)| k == "PYTHONIOENCODING") {
+        env.push(("PYTHONIOENCODING".into(), "utf-8".into()));
+    }
     env.extend([
         ("HSM_ENTRY".into(), s.entry.clone().unwrap_or_default()),
         ("PYTHONUNBUFFERED".into(), "1".into()),
@@ -220,7 +272,7 @@ fn missing_packages(folder: &Path, names: &[&'static str]) -> Vec<&'static str> 
 }
 
 /// Express 와 Hono
-fn node_app(s: &Site, folder: &Path, env_dir: &Path, mut env: Vec<(String, String)>, log: &dyn Fn(&str)) -> Result<Spec> {
+fn node_app(s: &Site, folder: &Path, env_dir: &Path, mut env: Vec<(String, String)>, log: &dyn Fn(&str), cancelled: &dyn Fn() -> bool) -> Result<Spec> {
     let script = s.entry.as_deref().unwrap_or("server.js");
     let (node, version) = if script.ends_with(".ts") {
         find("node", node_candidates(), &["--version"], runs_ts, ".ts 파일을 바로 실행하는 Node 22.18(23 은 23.6)")?
@@ -238,10 +290,17 @@ fn node_app(s: &Site, folder: &Path, env_dir: &Path, mut env: Vec<(String, Strin
             let command = if lock.exists() { "ci" } else { "install" };
             log(&format!("[hsm] npm {command} 로 패키지를 설치함"));
             let npm = node_dir.join(if WIN { "npm.cmd" } else { "npm" }).to_string_lossy().into_owned();
-            must(&format!("npm {command}"), &[&npm, command, "--no-audit", "--no-fund"], Some(folder), &[("PATH", &path)])
+            must(&format!("npm {command}"), &[&npm, command, "--no-audit", "--no-fund"], Some(folder), &[("PATH", &path)], cancelled)
         };
-        let pkg = text(&folder.join("package.json"));
-        when_changed(env_dir, &[&version, &pkg, &text(&lock)], folder.join("node_modules").exists(), install)?;
+        // node_modules 가 없는 것도 표시에 넣음. 의존성이 없는 앱은 설치해도 생기지 않아, 없다고 늘 설치하면 켤 때마다 하게 됨
+        let parts = || {
+            let mut v = vec![version.clone(), text(&folder.join("package.json")), text(&lock)];
+            if !folder.join("node_modules").exists() {
+                v.push("node_modules 없음".into());
+            }
+            v
+        };
+        when_changed(env_dir, parts, install)?;
     }
     if s.kind == Kind::Hono {
         let missing = missing_packages(folder, &HONO_PACKAGES).join(" ");
@@ -269,6 +328,51 @@ mod tests {
         assert_eq!(parse_version("3.12.4"), Some(("3.12.4".into(), 3, 12)));
         assert_eq!(parse_version("Python 3.12"), None);
         assert!(runs_ts(22, 18) && runs_ts(23, 6) && runs_ts(24, 0) && !runs_ts(22, 17) && !runs_ts(23, 5));
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("hsm-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// 설치가 만든 잠금 파일 때문에 다시 설치하지 않고, 실제로 바뀌면 설치함(S13)
+    #[test]
+    fn installs_once() {
+        let dir = temp("stamp");
+        let (lock, count) = (dir.join("lock"), std::cell::Cell::new(0));
+        let go = || {
+            when_changed(&dir.join("env"), || vec![text(&lock)], || {
+                count.set(count.get() + 1);
+                std::fs::write(&lock, "made")?;
+                Ok(())
+            })
+            .unwrap();
+            count.get()
+        };
+        assert_eq!((go(), go(), go()), (1, 1, 1));
+        std::fs::remove_file(&lock).unwrap();
+        assert_eq!((go(), go()), (2, 2));
+        // 실패한 설치는 다음에 다시 함
+        std::fs::write(&lock, "other").unwrap();
+        assert!(when_changed(&dir.join("env"), || vec![text(&lock)], || Err(HsmError("x".into()))).is_err());
+        assert_eq!(go(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// -r·-c 가 가리키는 파일까지 봄. 서로 가리켜도 끝남(S14)
+    #[test]
+    fn reads_nested_requirements() {
+        let dir = temp("req");
+        std::fs::create_dir_all(dir.join("req")).unwrap();
+        std::fs::write(dir.join("requirements.txt"), "-r req/base.txt # 공통\n--constraint=limits.txt\nflask\n-r https://x.test/a.txt\n").unwrap();
+        std::fs::write(dir.join("req/base.txt"), "-r ../requirements.txt\nredis==1\n").unwrap();
+        std::fs::write(dir.join("limits.txt"), "six<2\n").unwrap();
+        let all = requirement_texts(&dir.join("requirements.txt"));
+        assert!(all.len() == 3 && all[0].contains("flask") && all.iter().any(|t| t.contains("redis==1")) && all.iter().any(|t| t.contains("six<2")), "{all:?}");
+        assert_eq!(requirement_texts(&dir.join("none.txt")), [""]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

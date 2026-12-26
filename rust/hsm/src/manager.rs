@@ -29,6 +29,8 @@ struct App {
     proc: Arc<Proc>,
     /// 시작·중지를 한 번에 하나씩(Python 의 app.lock)
     lock: Mutex<()>,
+    /// 패키지 설치를 한 번에 하나씩. lock 을 쥔 채 이 잠금을 기다릴 수 있으므로, 이것을 쥔 채 lock 을 기다리면 안 됨
+    install: Mutex<()>,
     st: Mutex<AppState>,
     /// 시작·중지할 때마다 늘림. 설치하는 사이 바뀌었으면 옛 작업은 그만둠
     epoch: AtomicU64,
@@ -38,7 +40,7 @@ impl App {
     fn new(site_id: &str) -> Arc<App> {
         let id = site_id.to_string();
         let proc = Proc::new(&format!("site-{site_id}"), move |text| { let _ = util::append_log(&paths::app_log(&id), text); }, false);
-        Arc::new(App { proc, lock: Mutex::new(()), st: Mutex::new(AppState { state: State::Stopped, message: None }), epoch: AtomicU64::new(0) })
+        Arc::new(App { proc, lock: Mutex::new(()), install: Mutex::new(()), st: Mutex::new(AppState { state: State::Stopped, message: None }), epoch: AtomicU64::new(0) })
     }
 
     fn set(&self, state: State, message: Option<String>) {
@@ -193,18 +195,25 @@ fn start_app(s: &Site) {
     };
     let s = s.clone();
     std::thread::spawn(move || {
-        let log = |t: &str| app.proc.log(t);
-        let spec = match runtime::prepare(&s, &log) {
+        let stale = || app.epoch.load(Ordering::SeqCst) != epoch;
+        let prepared = {
+            let _g = app.install.lock().unwrap_or_else(|e| e.into_inner());
+            if stale() {
+                return;
+            }
+            runtime::prepare(&s, &|t| app.proc.log(t), &stale)
+        };
+        let spec = match prepared {
             Ok(spec) => spec,
             Err(e) => {
-                if app.epoch.load(Ordering::SeqCst) == epoch {
+                if !stale() {
                     app.fail(&e.0);
                 }
                 return;
             }
         };
         let _g = app.lock.lock().unwrap();
-        if app.epoch.load(Ordering::SeqCst) != epoch {
+        if stale() {
             return;
         }
         app.set(State::Starting, None);
@@ -238,6 +247,8 @@ fn stop_app(id: &str) {
     let Some(app) = M.apps.lock().unwrap().get(id).cloned() else { return };
     let _g = app.lock.lock().unwrap();
     app.epoch.fetch_add(1, Ordering::SeqCst);
+    // 하던 설치가 취소돼 끝날 때까지 기다림. 그 전에 폴더를 지우거나 관리자가 끝나면 설치만 남음
+    drop(app.install.lock().unwrap_or_else(|e| e.into_inner()));
     app.proc.stop(None);
     app.set(State::Stopped, None);
 }
