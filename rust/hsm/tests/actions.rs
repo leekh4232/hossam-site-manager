@@ -85,6 +85,7 @@ fn apache_service() {
     if !on_actions() {
         return;
     }
+    let _one = alone();
     const NAME: &str = "hsm-test-apache";
     let (e, main) = with_apache("service", false);
     let httpd = e.path("Apache24/bin/httpd.exe");
@@ -125,6 +126,7 @@ fn tray_and_logon_task() {
     use windows_sys::Win32::UI::Shell::{NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+    let _one = alone();
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let find = |class: &str, title: &str| {
         let title = wide(title);
@@ -143,12 +145,14 @@ fn tray_and_logon_task() {
         let len = unsafe { GetClassNameW(hwnd, name.as_mut_ptr(), 64) } as usize;
         let name = String::from_utf16_lossy(&name[..len]);
         if unsafe { IsWindowVisible(hwnd) } != 0 && ["ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"].contains(&name.as_str()) {
-            unsafe { (*(out as *mut Vec<usize>)).push(hwnd as usize) };
+            let mut title = [0u16; 200];
+            let len = unsafe { GetWindowTextW(hwnd, title.as_mut_ptr(), 200) } as usize;
+            unsafe { (*(out as *mut Vec<(usize, String)>)).push((hwnd as usize, String::from_utf16_lossy(&title[..len]))) };
         }
         1
     }
     let consoles = || {
-        let mut found: Vec<usize> = Vec::new();
+        let mut found: Vec<(usize, String)> = Vec::new();
         unsafe { EnumWindows(Some(console), &raw mut found as LPARAM) };
         found
     };
@@ -165,7 +169,11 @@ fn tray_and_logon_task() {
     let before = consoles();
     e.hsm(&["autostart", "on"]);
     until("작업이 관리자를 띄움", || up(&e) && !tray().is_null());
-    watch("콘솔 창이 뜸", &|| consoles().iter().all(|c| before.contains(c)));
+    watch("콘솔 창이 뜸", &|| {
+        let new: Vec<_> = consoles().into_iter().filter(|c| before.iter().all(|b| b.0 != c.0)).collect();
+        assert!(new.is_empty(), "{new:?}");
+        true
+    });
 
     let _ = Command::new("taskkill").args(["/F", "/IM", "explorer.exe"]).output();
     until("탐색기가 꺼짐", || !icon());

@@ -8,6 +8,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -24,6 +25,12 @@ pub fn port() -> u16 {
             return p;
         }
     }
+}
+
+/// 같은 파일의 시험을 하나씩 돌림. 함께 띄운 관리자는 같은 안쪽 포트를 고르고, 다른 시험이 띄운 콘솔 창도 보임
+pub fn alone() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub struct Env {

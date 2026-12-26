@@ -487,6 +487,8 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
   - `certs.json` 도 `.bak` 사본에서 되살림(`util.rs` `load_kept`). `config.json` 은 BOM 을 떼고 읽고, 틀린 줄을 알림
   - hsm-sites.conf 의 `<Directory>` 는 `[`·`*`·`?` 를 `[[]` 처럼 묶고 `SetEnv` 의 `\` 는 `\\` 로 적음
   - Apache·PHP 설정은 옆에 다 쓴 뒤 바꿔 넣음(맥은 rename, Windows 는 `ReplaceFileW`). 다시 읽히기 전에 늘 `httpd -t` 로 검사함
+  - 윈도우 서비스로 등록한 Apache 는 `httpd -k` 대신 `sc` 로 다룸(다시 읽기는 `sc control <이름> 128`). `httpd -k restart` 는 권한이 없어도 0 으로 끝남
+  - 꺼져 있는 동안 다른 프로그램이 `innerPort` 를 가져갔으면 켤 때 새로 고름
   - PHP 사이트의 `app.log` 는 30초마다 보고 5MB 를 넘으면 `app.log.1` 로 넘김
 - `hsm`(인자 없음): 묶음 밖 빌드면 「관리 창 실행 파일이 없음」 오류(Python 은 소스에서 창을 띄움)
 - 「앱 종료」 뒤 트레이를 다시 보이려면 관리 창을 열어야 함(Python 판은 트레이 앱을 다시 실행)

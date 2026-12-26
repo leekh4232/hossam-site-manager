@@ -1873,7 +1873,6 @@ mod tests {
         assert!(failed.is_err() && now == old, "{failed:?} {}", now.len());
     }
 
-    /// Q11
     #[test]
     fn python_type_errors() {
         let m = |v: Value| v.as_object().unwrap().clone();

@@ -198,7 +198,7 @@ hsm cert_forget cert=/Users/me/certs/local.crt trash=true
 
 Apache는 Homebrew 위치에서 찾습니다. 다른 곳에 설치했으면 `config.json`의 `httpd`와 `httpdConf`에 실행 파일과 설정 파일의 절대 경로를 적습니다. 맥에 들어 있는 Apache(`/usr/sbin/httpd`)는 관리자 권한이 필요해 다루지 않습니다.
 
-윈도우에서 서비스로 등록하지 않은 Apache(압축만 푼 것)는 앱이 직접 켭니다. 이 Apache는 PC를 다시 켜면 자동으로 켜지지 않으므로 「Apache · PHP 설정」에서 「시작」을 누릅니다. 0.12.2부터 있습니다.
+윈도우에서 서비스로 등록하지 않은 Apache(압축만 푼 것)는 앱이 직접 켭니다. 이 Apache는 PC를 다시 켜면 자동으로 켜지지 않으므로 「Apache · PHP 설정」에서 「시작」을 누릅니다. 0.12.2부터 있습니다. 서비스로 등록한 Apache는 관리자 권한이 있어야 켜고 끌 수 있어, 앱이 권한이 없다고 알리면 윈도우의 「서비스」 앱에서 다룹니다. 설정을 바꾸고 적용하는 일은 보통 권한으로도 됩니다.
 
 ## 도움말 메뉴
 

@@ -4,16 +4,9 @@
 mod common;
 
 use std::net::TcpListener;
-use std::sync::{Mutex, MutexGuard};
 
 use common::*;
 use serde_json::{Value, json};
-
-/// 관리자를 함께 띄우면 같은 안쪽 포트를 고르므로 시험을 하나씩 돌림
-fn alone() -> MutexGuard<'static, ()> {
-    static ONE: Mutex<()> = Mutex::new(());
-    ONE.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 fn site(e: &Env, id: &str) -> Value {
     let list = e.hsm(&["list"]);
