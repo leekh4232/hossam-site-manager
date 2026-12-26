@@ -134,6 +134,7 @@ fn run(args: &[String]) -> Result<i32> {
             crate::server::serve()?;
         }
         ["mcp"] => crate::mcp::serve(),
+        [crate::update::SWAP, a, b] => crate::update::swap(a, b)?,
         ["manager", "start"] => {
             client::start_up()?;
             say!("관리자가 켜져 있음");

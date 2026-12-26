@@ -3,13 +3,14 @@
 //! 같은 프로세스의 manager::call("list") 로 상태를 읽으므로 HTTP 를 거치지 않음.
 //! 관리자와 트레이가 한 프로세스라 「관리자가 꺼져 있음 · 다시 켜기」 항목과 「관리자가 꺼졌습니다」 알림은 없어짐.
 
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
 use super::{After, Badge, Item, TITLE};
 use crate::editor::{self, DesktopApp};
-use crate::{autostart, client, manager, server, single};
+use crate::{autostart, client, manager, single};
 
 const OPEN: u32 = 1;
 const AUTOSTART: u32 = 2;
@@ -35,8 +36,35 @@ pub struct Menu {
     errors: Mutex<Vec<String>>,
 }
 
+/// 마지막으로 읽은 값과 지금 읽는 중인지. 읽기가 느려도(Apache 설정 검사) 트레이의 주 스레드가 멈추지 않게 따로 읽고 잠깐만 기다림
+struct Recent {
+    state: Mutex<(Value, bool)>,
+    done: Condvar,
+}
+
+impl Recent {
+    const fn new() -> Recent {
+        Recent { state: Mutex::new((Value::Null, false)), done: Condvar::new() }
+    }
+
+    fn get(&'static self, read: impl FnOnce() -> Value + Send + 'static) -> Value {
+        let mut state = self.state.lock().unwrap();
+        if !state.1 {
+            state.1 = true;
+            std::thread::spawn(move || {
+                let new = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).unwrap_or(Value::Null);
+                *self.state.lock().unwrap() = (new, false);
+                self.done.notify_all();
+            });
+        }
+        let (state, _) = self.done.wait_timeout_while(state, Duration::from_millis(300), |s| s.1).unwrap();
+        state.0.clone()
+    }
+}
+
 fn list() -> Value {
-    manager::call("list", &Map::new()).unwrap_or(Value::Null)
+    static LIST: Recent = Recent::new();
+    LIST.get(|| manager::call("list", &Map::new()).unwrap_or(Value::Null))
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -168,7 +196,8 @@ impl super::Host for Menu {
                 if super::confirm("모두 끄기", "관리자와 모든 사이트를 끌까요?") {
                     // 떠 있는 관리 창도 닫음(Python 판은 창과 트레이가 한 프로세스라 함께 끝났음)
                     single::send(b"quit", 0.0);
-                    server::request_shutdown();
+                    // 자동 시작도 멈춰야 곧바로 다시 뜨지 않음. 메뉴를 막지 않게 따로 함
+                    std::thread::spawn(autostart::pause_and_exit);
                 }
             }
             _ => {
@@ -214,6 +243,22 @@ impl super::Host for Menu {
 mod tests {
     use super::super::Host;
     use super::*;
+
+    #[test]
+    fn slow_list_does_not_block() {
+        static SLOW: Recent = Recent::new();
+        assert_eq!(SLOW.get(|| json!(1)), json!(1));
+        let start = std::time::Instant::now();
+        let slow = || {
+            std::thread::sleep(Duration::from_millis(1500));
+            json!(2)
+        };
+        assert_eq!(SLOW.get(slow), json!(1));
+        assert!(start.elapsed() < Duration::from_millis(1200));
+        std::thread::sleep(Duration::from_millis(1600));
+        assert_eq!(SLOW.get(|| panic!("읽기 실패")), Value::Null);
+        assert_eq!(SLOW.get(|| json!(3)), json!(3));
+    }
 
     #[test]
     fn alerts_each_new_problem_once() {

@@ -69,6 +69,7 @@ pub fn serve() -> util::Result<()> {
         }
     });
     on_signal();
+    std::thread::spawn(crate::update::remove_leftovers);
     std::thread::spawn(manager::start);
     // 끝내라는 요청을 받으면 사이트를 끄고 프로세스를 끝냄. 맥은 주 스레드가 트레이의 실행 고리에 있어 따로 기다림
     std::thread::spawn(|| {

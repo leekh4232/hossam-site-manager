@@ -90,6 +90,13 @@ pub fn post_wait(name: &str, args: &Map<String, Value>, wait: Duration) -> std::
     let Ok(value) = serde_json::from_slice::<Value>(body) else {
         return Err(Fail::Error(HsmError(format!("포트 {port} 를 다른 프로그램이 쓰고 있음"))));
     };
+    if status == 401 {
+        return Err(Fail::Error(HsmError(format!(
+            "포트 {port} 를 다른 사용자나 다른 데이터 폴더의 관리자가 쓰고 있음. {} 에 다른 포트를 적고 다시 열어 주세요. 예: {{\"port\": {}}}",
+            paths::config().display(),
+            port.wrapping_add(1).max(1024)
+        ))));
+    }
     if status != 200 {
         let msg = value.get("error").and_then(Value::as_str).unwrap_or("").to_string();
         return Err(Fail::Error(HsmError(msg)));

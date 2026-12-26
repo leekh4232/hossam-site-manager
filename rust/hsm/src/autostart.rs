@@ -3,7 +3,7 @@
 //! 맥은 LaunchAgent, Windows 는 작업 스케줄러. 트레이가 관리자 안에 들어와, Python 판이 따로 만들던 트레이 등록
 //! (맥 <LABEL>.tray.plist, Windows Run 키)은 새로 만들지 않고 남아 있으면 지움.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
@@ -80,13 +80,53 @@ pub fn waiting_in_gui() -> bool {
     WIN || loaded()
 }
 
+/// 등록 파일(plist, task.xml)의 글에서 자동 시작이 띄우는 hsm 의 경로를 찾음
+fn program_in(text: &str) -> Option<PathBuf> {
+    let pattern = if WIN {
+        // 0.12.2 까지는 cmd.exe 의 인자 안에, 그 뒤로는 hsm-background.exe 로 적힘
+        r#"[A-Za-z]:\\[^"<>|*?]*?\\hsm(?:-background)?\.exe"#
+    } else {
+        r"<key>ProgramArguments</key>\s*<array>\s*<string>([^<]+)</string>"
+    };
+    let m = regex_lite::Regex::new(pattern).unwrap().captures(text)?;
+    let path = m.get(1).unwrap_or(m.get(0)?).as_str().replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+    Some(if WIN { PathBuf::from(path).with_file_name("hsm.exe") } else { path.into() })
+}
+
+fn registered() -> Option<PathBuf> {
+    let bytes = std::fs::read(file()).ok()?;
+    let text = if WIN {
+        String::from_utf16_lossy(&bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>())
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    program_in(&text)
+}
+
+/// 자동 시작이 띄울 hsm. 앱을 다른 폴더로 옮겨 등록된 것이 없어졌으면 지금 실행한 앱의 것.
+/// 앱으로 묶이지 않은 개발용 실행 파일이나 맥이 임시 위치에서 연 앱은 등록을 가져가지 않음
+fn program() -> Result<PathBuf> {
+    let own = std::env::current_exe()?;
+    let movable = client::bundled() && !own.components().any(|c| c.as_os_str() == "AppTranslocation");
+    Ok(registered().filter(|p| p.exists() || !movable).unwrap_or(own))
+}
+
 /// 등록된 자동 시작을 지금 켬
 pub fn boot() -> Result<()> {
+    let hsm = program()?;
     if WIN {
         let task = task();
-        must("작업 켜기", &["schtasks", "/Change", "/TN", &task, "/ENABLE"])?;
-        must("작업 실행", &["schtasks", "/Run", "/TN", &task])?;
-    } else if !loaded() {
+        // pause 가 뺀 1분 반복을 되살림. 다시 등록하지 못해도 남아 있는 작업으로 켜 봄
+        if register(&hsm, true).is_err() {
+            must("작업 켜기", &["schtasks", "/Change", "/TN", &task, "/ENABLE"])?;
+        }
+        return must("작업 실행", &["schtasks", "/Run", "/TN", &task]);
+    }
+    if registered().as_ref() != Some(&hsm) {
+        pause()?;
+        register(&hsm, true)?;
+    }
+    if !loaded() {
         must("자동 시작 등록", &["launchctl", "bootstrap", &format!("gui/{}", uid()), &file().to_string_lossy()])?;
     }
     Ok(())
@@ -98,7 +138,8 @@ pub fn run_task_soon() {
     if !WIN {
         return;
     }
-    let line = format!("ping -n 3 127.0.0.1 >nul & schtasks /Run /TN \"{}\"", task());
+    // 작업 이름에는 빈칸이 없음. 따옴표를 넣으면 cmd 가 이름의 일부로 읽음
+    let line = format!("ping -n 3 127.0.0.1 >nul & schtasks /Run /TN {}", task());
     let mut cmd = std::process::Command::new("cmd");
     cmd.args(["/d", "/c", &line]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
@@ -110,16 +151,16 @@ pub fn run_task_soon() {
     let _ = cmd.spawn();
 }
 
-/// 관리자를 꺼도 다시 띄우지 않게 함. 맥은 이때 관리자도 꺼지고 다음 로그인 때 다시 켜짐
+/// 관리자를 꺼도 다시 띄우지 않게 하되 다음 로그인 때는 켜지게 함. 맥은 이때 관리자도 꺼짐
 pub fn pause() -> Result<()> {
     if !enabled() {
         return Ok(());
     }
     if WIN {
-        util::run(&["schtasks", "/Change", "/TN", &task(), "/DISABLE"], None, &[], 30.0, None);
+        pause_task();
         return Ok(());
     }
-    util::run(&["launchctl", "bootout", &format!("gui/{}/{}", uid(), label())], None, &[], 30.0, None);
+    bootout();
     // 완전히 내려가기 전에 다시 등록하면 실패함
     let end = Instant::now() + Duration::from_secs(30);
     while loaded() {
@@ -131,23 +172,34 @@ pub fn pause() -> Result<()> {
     Ok(())
 }
 
-/// 등록하거나 풀고 관리자를 다시 켬. 그동안 사이트가 몇 초 끊김
+fn bootout() {
+    util::run(&["launchctl", "bootout", &format!("gui/{}/{}", uid(), label())], None, &[], 30.0, None);
+}
+
+/// 1분 반복을 빼고 로그인할 때만 켜지는 작업으로 바꿈. 작업을 끄면(/DISABLE) 다음 로그인에도 켜지지 않아, 바꾸지 못했을 때만 끔
+fn pause_task() {
+    if program().and_then(|hsm| register(&hsm, false)).is_err() {
+        util::run(&["schtasks", "/Change", "/TN", &task(), "/DISABLE"], None, &[], 30.0, None);
+    }
+}
+
+/// 등록하거나 풀고 관리자를 다시 켬. 그동안 사이트가 몇 초 끊김. 등록하지 못해도 관리자는 다시 켜고 오류를 알림
 pub fn set_enabled(on: bool) -> Result<()> {
     client::shut_down()?;
     remove_old_tray();
-    if on {
-        std::fs::create_dir_all(paths::logs())?;
-        if let Some(dir) = file().parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        register()?;
-    } else {
-        if WIN {
-            util::run(&["schtasks", "/Delete", "/TN", &task(), "/F"], None, &[], 30.0, None);
-        }
-        let _ = std::fs::remove_file(file());
+    let done = if on { std::env::current_exe().map_err(HsmError::from).and_then(|hsm| register(&hsm, true)) } else { Ok(()) };
+    if !on || done.is_err() {
+        unregister();
     }
-    client::start_up()
+    client::start_up()?;
+    done
+}
+
+fn unregister() {
+    if WIN {
+        util::run(&["schtasks", "/Delete", "/TN", &task(), "/F"], None, &[], 30.0, None);
+    }
+    let _ = std::fs::remove_file(file());
 }
 
 /// Python 판이 만든 트레이 자동 시작 등록을 지움(같은 이름표의 것만). `hsm run` 이 뜰 때와 켜고 끌 때 부름.
@@ -267,14 +319,38 @@ fn local_minute() -> String {
     util::utc_now_iso()[..16].to_string() + ":00"
 }
 
-fn register() -> Result<()> {
+/// 작업 스케줄러에 넣을 XML. repeat 가 거짓이면 로그인할 때만 켬
+fn task_xml(command: &str, args: &str, data: &str, user: &str, now: &str, repeat: bool) -> String {
+    // 작업 스케줄러는 죽은 프로그램을 되살리지 않아 1분마다 다시 부름. 이미 돌고 있으면 무시됨(IgnoreNew)
+    let every = "<Repetition><Interval>PT1M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>";
+    let user = xml_escape(user);
+    let from_now = if repeat { format!("<TimeTrigger><Enabled>true</Enabled><StartBoundary>{now}</StartBoundary>{every}</TimeTrigger>") } else { String::new() };
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers><LogonTrigger><Enabled>true</Enabled>{every}<UserId>{user}</UserId></LogonTrigger>{from_now}</Triggers>
+  <Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Hidden>true</Hidden></Settings>
+  <Actions Context="Author"><Exec><Command>{}</Command><Arguments>{}</Arguments><WorkingDirectory>{}</WorkingDirectory></Exec></Actions>
+</Task>"#,
+        xml_escape(command),
+        xml_escape(args),
+        xml_escape(data)
+    )
+}
+
+/// hsm 을 자동 시작으로 등록함(맥은 파일만 만들고 boot 가 켬). repeat 는 Windows 의 1분 반복
+fn register(hsm: &Path, repeat: bool) -> Result<()> {
+    std::fs::create_dir_all(paths::logs())?;
+    if let Some(dir) = file().parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     let data = util::data().to_string_lossy().into_owned();
     let log = paths::manager_log().to_string_lossy().into_owned();
-    let run = client::command(&["run"]);
     if !WIN {
         let mut entries = vec![
             ("Label", json!(label())),
-            ("ProgramArguments", json!(run)),
+            ("ProgramArguments", json!([hsm.to_string_lossy(), "run"])),
             ("WorkingDirectory", json!(data)),
             ("RunAtLoad", json!(true)),
             ("KeepAlive", json!(true)),
@@ -295,46 +371,31 @@ fn register() -> Result<()> {
         }
         return Ok(());
     }
-    let user = xml_escape(&util::windows_user());
-    let now = local_minute();
-    // 작업 스케줄러는 죽은 프로그램을 되살리지 않아 1분마다 다시 부름. 이미 돌고 있으면 무시됨(IgnoreNew)
-    let repeat = "<Repetition><Interval>PT1M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>";
-    let line = list2cmdline(&run);
-    let args = if testing() {
-        format!("/d /s /c \"set \"HSM_DATA_DIR={data}\" && {line} >> \"{log}\" 2>&1\"")
-    } else {
-        format!("/d /s /c \"{line} >> \"{log}\" 2>&1\"")
-    };
-    let xml = format!(
-        r#"<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <Triggers><LogonTrigger><Enabled>true</Enabled>{repeat}<UserId>{user}</UserId></LogonTrigger><TimeTrigger><Enabled>true</Enabled><StartBoundary>{now}</StartBoundary>{repeat}</TimeTrigger></Triggers>
-  <Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
-  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Hidden>true</Hidden></Settings>
-  <Actions Context="Author"><Exec><Command>cmd.exe</Command><Arguments>{}</Arguments><WorkingDirectory>{}</WorkingDirectory></Exec></Actions>
-</Task>"#,
-        xml_escape(&args),
-        xml_escape(&data)
-    );
+    let background = hsm.with_file_name("hsm-background.exe");
+    if !background.exists() {
+        crate::bail!("자동 시작용 실행 파일이 없음: {}", background.display());
+    }
+    let mut args = vec![log];
+    if testing() {
+        args.push(data.clone());
+    }
+    let xml = task_xml(&background.to_string_lossy(), &list2cmdline(&args), &data, &util::windows_user(), &local_minute(), repeat);
     // Python 의 write_text(..., "utf-16"): BOM 을 붙인 UTF-16 LE, 줄 끝은 CRLF
     let mut bytes = vec![0xFF, 0xFE];
     for u in xml.replace('\n', "\r\n").encode_utf16() {
         bytes.extend_from_slice(&u.to_le_bytes());
     }
-    if let Some(dir) = file().parent() {
-        std::fs::create_dir_all(dir)?;
-    }
     std::fs::write(file(), bytes)?;
     must("작업 등록", &["schtasks", "/Create", "/TN", &task(), "/XML", &file().to_string_lossy(), "/F"])
 }
 
-/// 관리자가 스스로 끝날 때(업데이트) 자동 시작이 곧바로 다시 띄우지 않게 하고 끝냄.
+/// 관리자가 스스로 끝날 때(업데이트, 트레이 「모두 끄고 종료」) 자동 시작이 곧바로 다시 띄우지 않게 하고 끝냄.
 /// 맥에서 bootout 하면 launchd 가 이 프로세스에 SIGTERM 을 보내므로 관리자를 끄는 길은 신호 처리(묶음 A)가 맡음
 pub fn pause_and_exit() {
-    if enabled() && !WIN && loaded() {
-        util::run(&["launchctl", "bootout", &format!("gui/{}/{}", uid(), label())], None, &[], 30.0, None);
-    } else if enabled() && WIN {
-        util::run(&["schtasks", "/Change", "/TN", &task(), "/DISABLE"], None, &[], 30.0, None);
+    if enabled() && WIN {
+        pause_task();
+    } else if enabled() && loaded() {
+        bootout();
     }
     crate::server::request_shutdown();
 }
@@ -384,5 +445,26 @@ mod tests {
         assert_eq!(s(&["C:\\Program Files\\hsm.exe", "run"]), "\"C:\\Program Files\\hsm.exe\" run");
         assert_eq!(s(&["a\"b", "", "c\\"]), "a\\\"b \"\" c\\");
         assert_eq!(s(&["x y\\"]), "\"x y\\\\\"");
+    }
+
+    #[test]
+    fn finds_registered_program() {
+        if WIN {
+            let old = r#"<Arguments>/d /s /c "set "HSM_DATA_DIR=C:\d\hsm data" &amp;&amp; "C:\A&amp;B 앱\hsm.exe" run >> "C:\d\logs\manager.log" 2>&amp;1"</Arguments>"#;
+            assert_eq!(program_in(old), Some(PathBuf::from(r"C:\A&B 앱\hsm.exe")));
+            let new = task_xml(r"C:\A&B%20\hsm-background.exe", r"C:\d\manager.log", r"C:\d", r"PC\나", "2026-01-01T00:00:00", true);
+            assert_eq!(program_in(&new), Some(PathBuf::from(r"C:\A&B%20\hsm.exe")));
+        } else {
+            let text = plist(&mut [("Label", json!("x")), ("ProgramArguments", json!(["/A&B/hsm", "run"])), ("WorkingDirectory", json!("/d"))]);
+            assert_eq!(program_in(&text), Some(PathBuf::from("/A&B/hsm")));
+        }
+        assert_eq!(program_in(""), None);
+    }
+
+    #[test]
+    fn paused_task_still_starts_at_logon() {
+        let xml = |repeat| task_xml("b.exe", "log", "d", "u", "2026-01-01T00:00:00", repeat);
+        assert!(xml(true).contains("<TimeTrigger>") && xml(true).contains("<LogonTrigger><Enabled>true"));
+        assert!(!xml(false).contains("<TimeTrigger>") && xml(false).contains("<LogonTrigger><Enabled>true"));
     }
 }

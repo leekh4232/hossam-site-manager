@@ -145,6 +145,11 @@ pub(crate) fn set_hidden() {
     HIDDEN.store(true, Ordering::SeqCst);
 }
 
+#[cfg(windows)]
+pub(crate) fn hidden() -> bool {
+    HIDDEN.load(Ordering::SeqCst)
+}
+
 /// 알림 센터(맥)·풍선 알림(Windows)으로 알림. 누르면 관리 창을 엶. 아무 스레드에서나 부를 수 있음
 pub fn notify(title: &str, body: &str) {
     if !RUNNING.load(Ordering::SeqCst) || HIDDEN.load(Ordering::SeqCst) {

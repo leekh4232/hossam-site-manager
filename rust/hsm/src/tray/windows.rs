@@ -2,7 +2,7 @@
 //! 이 컴퓨터(맥)에서는 cargo check --target x86_64-pc-windows-msvc 로 컴파일만 확인함.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -37,6 +37,8 @@ unsafe impl Send for State {}
 unsafe impl Sync for State {}
 
 static STATE: OnceLock<State> = OnceLock::new();
+/// 탐색기가 (다시) 켜졌다고 알리는 메시지의 번호. 이때 알림 영역이 비워지므로 아이콘을 다시 넣음
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 /// 메시지 창. 다른 스레드에서 알림·다시 보이기를 보낼 때 씀
 static WINDOW: AtomicUsize = AtomicUsize::new(0);
 
@@ -240,6 +242,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             set_badge(hwnd, true);
             0
         }
+        // 로그오프·컴퓨터 끄기. 돌려주면 곧 강제로 끝나므로 사이트와 Apache 를 정리하는 동안 기다림(끝나면 프로세스가 끝남)
+        WM_ENDSESSION if wparam != 0 => {
+            crate::server::request_shutdown();
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            0
+        }
+        _ if msg == TASKBAR_CREATED.load(Ordering::SeqCst) => {
+            if !super::hidden() {
+                set_badge(hwnd, true);
+            }
+            0
+        }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
 }
@@ -255,8 +269,9 @@ pub fn run(host: Arc<dyn Host>) {
         wc.hInstance = instance;
         wc.lpszClassName = class.as_ptr();
         RegisterClassW(&wc);
-        // 메시지만 받는 창. 화면에도 작업 표시줄에도 나오지 않음
-        let hwnd = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), 0, 0, 0, 0, 0, HWND_MESSAGE, std::ptr::null_mut(), instance, std::ptr::null());
+        TASKBAR_CREATED.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::SeqCst);
+        // 보이지 않게 두는 창. 메시지 전용 창(HWND_MESSAGE)은 탐색기와 로그오프의 알림을 받지 못함
+        let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), class.as_ptr(), WS_POPUP, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), instance, std::ptr::null());
         WINDOW.store(hwnd as usize, Ordering::SeqCst);
         set_badge(hwnd, true);
         SetTimer(hwnd, TIMER, 2000, None);

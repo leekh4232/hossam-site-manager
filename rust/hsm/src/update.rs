@@ -21,6 +21,8 @@ pub const ASSET: &str = if WIN { "hossam-site-manager-windows-x64.zip" } else { 
 // zip 맨 위의 폴더와 그 안의 실행 파일
 const BUNDLE: &str = if WIN { "Hossam Site Manager" } else { "Hossam Site Manager.app" };
 const BINARY: &str = if WIN { "Hossam Site Manager.exe" } else { "Contents/MacOS/hsm" };
+/// 보조 스크립트가 부르는 숨은 명령의 이름
+pub const SWAP: &str = "__swap";
 const CURL: &str = if WIN { "curl.exe" } else { "/usr/bin/curl" };
 const AGENT: &str = "hossam-site-manager";
 
@@ -228,6 +230,45 @@ fn writable(dir: &Path) -> bool {
     std::fs::metadata(dir).is_ok_and(|m| !m.permissions().readonly())
 }
 
+/// Scoop 이 설치한 폴더(…\scoop\apps\<이름>\current)인지. window/src/gui.cpp 의 UpdateDialog::how 와 같은 기준
+fn by_scoop(target: &Path) -> bool {
+    target.to_string_lossy().to_lowercase().replace('\\', "/").contains("/scoop/apps/")
+}
+
+/// 지난 업데이트가 지우지 못하고 남긴 옛 프로그램을 지움. 방금 끝난 프로그램의 파일이 잠겨 남기도 함. 관리자가 뜰 때 부름
+pub fn remove_leftovers() {
+    let Some(target) = install_target() else { return };
+    remove_leftovers_of(&target);
+}
+
+fn remove_leftovers_of(target: &Path) {
+    for tail in [".old", ".new"] {
+        let mut name = target.as_os_str().to_os_string();
+        name.push(tail);
+        let left = PathBuf::from(name);
+        // 이 프로그램이 든 폴더만 지움
+        if left.join(BINARY).is_file() {
+            let _ = std::fs::remove_dir_all(&left);
+        }
+    }
+}
+
+/// 두 앱을 한 번에 맞바꿈(보조 스크립트가 부르는 숨은 명령)
+#[cfg(target_os = "macos")]
+pub fn swap(a: &str, b: &str) -> Result<()> {
+    let c = |s: &str| std::ffi::CString::new(s).map_err(|e| HsmError(e.to_string()));
+    let (a, b) = (c(a)?, c(b)?);
+    if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn swap(_: &str, _: &str) -> Result<()> {
+    crate::bail!("맥에서만 씀")
+}
+
 /// 바꿀 대상(맥은 .app, Windows 는 프로그램 폴더). 설치한 앱이 아니거나 쓸 수 없는 위치면 None
 pub fn install_target() -> Option<PathBuf> {
     if !crate::client::bundled() {
@@ -235,6 +276,10 @@ pub fn install_target() -> Option<PathBuf> {
     }
     let exe = std::env::current_exe().ok()?;
     let target = if WIN { exe.parent()?.to_path_buf() } else { exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"))?.to_path_buf() };
+    // Scoop 은 설치한 폴더와 버전을 따로 적어 두므로 scoop update 로만 바꿈
+    if by_scoop(&target) {
+        return None;
+    }
     // 내려받은 자리에서 바로 열면 맥이 읽기 전용 임시 위치(App Translocation)에서 실행함
     if target.components().any(|c| c.as_os_str() == "AppTranslocation") || !writable(target.parent()?) {
         return None;
@@ -272,6 +317,7 @@ WORK={work}
 NEW="$WORK/new/{BUNDLE}"
 OLD="$APP.old"
 finish() {{
+    {restart}
     {open}
     rm -rf "$WORK"
     exit "$1"
@@ -290,8 +336,17 @@ done
 [ -x "$NEW/{BINARY}" ] || fail "받은 파일 안에 실행할 수 있는 프로그램이 없음"
 /usr/bin/xattr -dr com.apple.quarantine "$NEW" 2>/dev/null
 rm -rf "$OLD"
-mv "$APP" "$OLD" || fail "지금 프로그램을 옮기지 못함. 프로그램이 있는 폴더에 쓸 권한이 있는지 확인"
-if ! mv "$NEW" "$APP"; then
+# 같은 디스크로 먼저 옮긴 뒤 두 앱을 한 번에 맞바꿈. 바꾸는 중에 전원이 끊겨도 앱이 없는 순간이 없음
+NEXT="$APP.new"
+rm -rf "$NEXT"
+mv "$NEW" "$NEXT" || {{ rm -rf "$NEXT"; fail "새 프로그램을 옮기지 못함. 프로그램이 있는 폴더에 쓸 권한과 디스크의 빈 자리를 확인"; }}
+if "$APP/{BINARY}" {SWAP} "$NEXT" "$APP" 2>/dev/null; then
+    rm -rf "$NEXT"
+    finish 0
+fi
+# 맞바꾸기를 지원하지 않는 디스크
+mv "$APP" "$OLD" || {{ rm -rf "$NEXT"; fail "지금 프로그램을 옮기지 못함. 프로그램이 있는 폴더에 쓸 권한이 있는지 확인"; }}
+if ! mv "$NEXT" "$APP"; then
     rm -rf "$APP"
     mv "$OLD" "$APP"
     fail "새 프로그램을 제자리에 놓지 못해 원래 것으로 되돌림"
@@ -302,6 +357,8 @@ finish 0
         app = sh(&s(app)),
         zip = sh(&s(archive)),
         work = sh(&s(archive.parent().unwrap_or(Path::new(".")))),
+        // 창이 아직 떠 있으면 open 은 그 창을 앞으로 올리기만 하므로, 실패했을 때 꺼진 관리자는 따로 켬
+        restart = if relaunch { format!("[ \"$1\" = 0 ] || \"$APP/{BINARY}\" manager start >/dev/null 2>&1") } else { ":".into() },
         open = if relaunch { "open \"$APP\"" } else { ":" },
         error = sh(&s(&paths::update_error())),
     )
@@ -334,6 +391,8 @@ try {{
     $done = $true
 }} catch {{
     Set-Content -LiteralPath {error} -Value $_.Exception.Message -Encoding UTF8
+    # 창이 아직 떠 있으면 아래 줄은 그 창을 앞으로 올리기만 하므로, 꺼진 관리자는 따로 켬
+    if (Test-Path -LiteralPath "$app\hsm.exe") {{ & "$app\hsm.exe" manager start *> $null }}
 }}
 Start-Process -FilePath "$app\{BINARY}"
 # 방금 끝난 프로그램 파일은 몇 초 동안 지워지지 않기도 하므로 다시 해 봄. 바꾸지 못했으면 남은 것이 원래 프로그램일 수 있어 두고 감
@@ -514,11 +573,51 @@ mod tests {
         assert_eq!(cancelled.0, "받기를 취소함");
     }
 
+    #[test]
+    fn knows_scoop_folder() {
+        assert!(by_scoop(Path::new(r"C:\Users\a\scoop\apps\hossam-site-manager\current")));
+        assert!(!by_scoop(Path::new(r"C:\Users\a\scoop-notes\Hossam Site Manager")));
+    }
+
+    #[test]
+    fn removes_only_own_leftovers() {
+        let root = std::env::temp_dir().join(format!("hsm-left-test-{}", std::process::id()));
+        let own = root.join("App.old").join(BINARY);
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, "").unwrap();
+        std::fs::create_dir_all(root.join("App.new")).unwrap();
+        std::fs::write(root.join("App.new/사진.txt"), "").unwrap();
+        remove_leftovers_of(&root.join("App"));
+        assert!(!root.join("App.old").exists() && root.join("App.new/사진.txt").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn swaps_in_one_step() {
+        let root = std::env::temp_dir().join(format!("hsm-swap1-test-{}", std::process::id()));
+        for (d, t) in [("a", "1"), ("b", "2")] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+            std::fs::write(root.join(d).join("f"), t).unwrap();
+        }
+        swap(&s(&root.join("a")), &s(&root.join("b"))).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("a/f")).unwrap() + &std::fs::read_to_string(root.join("b/f")).unwrap(), "21");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Python 의 test_mac_swap 과 같음: 가짜 앱을 zip 으로 묶어 바꾸고, 기다리는 프로세스가 끝난 뒤 바뀌는지 봄
     #[cfg(target_os = "macos")]
     #[test]
     fn mac_swap() {
-        // Python 의 test_mac_swap 과 같음: 가짜 앱을 zip 으로 묶어 바꾸고, 기다리는 프로세스가 끝난 뒤 바뀌는지 봄
-        let root = std::env::temp_dir().join(format!("hsm-swap-test-{}", std::process::id()));
+        // 맞바꾸기를 못 하는 옛 앱: 이름 바꾸기 두 번으로 바꿈
+        mac_update("two", "old", None);
+        // 맞바꾸기: 옛 앱의 hsm 이 부르는 대로 바꿈
+        mac_update("one", "#!/bin/sh\n[ \"$1\" = __swap ] || exit 1\nmv \"$3\" \"$3.x\" && mv \"$2\" \"$3\" && mv \"$3.x\" \"$2\" && touch \"$3/../swapped\"\n", Some("swapped"));
+    }
+
+    #[cfg(target_os = "macos")]
+    fn mac_update(name: &str, old: &str, marker: Option<&str>) {
+        let root = std::env::temp_dir().join(format!("hsm-swap-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let src = root.join("src").join(BUNDLE).join("Contents/MacOS");
         std::fs::create_dir_all(&src).unwrap();
@@ -532,7 +631,8 @@ mod tests {
         assert!(ok.success());
         let app = root.join("Installed.app");
         std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-        std::fs::write(app.join("Contents/MacOS/hsm"), "old").unwrap();
+        std::fs::write(app.join("Contents/MacOS/hsm"), old).unwrap();
+        std::fs::set_permissions(app.join("Contents/MacOS/hsm"), std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut waiter = Command::new("sleep").arg("1").spawn().unwrap();
         let waiter_id = waiter.id();
         // 끝난 프로세스가 좀비로 남으면 kill -0 이 성공하므로 바로 거둠(실제로는 launchd 가 거둠)
@@ -542,6 +642,8 @@ mod tests {
         reaper.join().unwrap().unwrap();
         assert!(status.success());
         assert_eq!(std::fs::read_to_string(app.join("Contents/MacOS/hsm")).unwrap(), "#!/bin/sh\necho new\n");
+        assert_eq!(marker.is_some_and(|m| root.join(m).exists()), marker.is_some());
+        assert!(!root.join("Installed.app.new").exists());
         assert!(!work.exists() && !root.join("Installed.app.old").exists() && !root.join("err.txt").exists());
         let _ = std::fs::remove_dir_all(&root);
     }

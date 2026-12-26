@@ -10,6 +10,11 @@ publish = false
 name = "hsm"
 path = "src/main.rs"
 
+# Windows 의 자동 시작 작업이 부르는 창 없는 실행 파일. 다른 운영체제의 묶음에는 넣지 않음
+[[bin]]
+name = "hsm-background"
+path = "src/background.rs"
+
 # 고른 까닭은 저장소 루트의 PORTING.md 「의존 크레이트」에 적음. 새로 더할 때도 거기에 적음
 [dependencies]
 # 관리자 토큰(32바이트 난수)

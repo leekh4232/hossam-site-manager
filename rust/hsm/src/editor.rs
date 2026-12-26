@@ -273,6 +273,14 @@ exec /bin/zsh -il
     )
 }
 
+/// cmd 에 넘길 명령줄. 따옴표 안에서는 & 같은 글자가 명령을 나누지 않음. /s 는 맨 바깥 따옴표 한 쌍만 벗김.
+/// 윈도우 경로에는 따옴표가 없고, 부탁하는 글의 따옴표는 fix_args 가 뺌
+#[cfg_attr(not(windows), allow(dead_code))]
+fn cmd_line(args: &[String]) -> String {
+    let quoted: String = args.iter().map(|a| if a.starts_with("--") { format!(" {a}") } else { format!(" \"{a}\"") }).collect();
+    format!("/s /k \"claude{quoted}\"")
+}
+
 pub fn open_claude(folder: &str, name: &str, args: &[String]) -> Result<()> {
     need_folder(folder)?;
     if WIN {
@@ -280,11 +288,12 @@ pub fn open_claude(folder: &str, name: &str, args: &[String]) -> Result<()> {
             crate::bail!("claude 명령을 찾지 못함. Claude Code 를 설치했는지 확인");
         }
         let mut c = Command::new("cmd");
-        c.arg("/k").arg("claude").args(args).current_dir(folder);
+        c.current_dir(folder);
         util::child_env(&mut c, &[]);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
+            c.raw_arg(cmd_line(args));
             c.creation_flags(0x0000_0010); // CREATE_NEW_CONSOLE
         }
         c.spawn()?;
@@ -355,6 +364,11 @@ mod tests {
         let s = claude_script("/a b", &["고쳐 줘".into(), "--add-dir".into(), "/logs".into()]);
         assert!(s.contains("cd -- '/a b' || exit 1"));
         assert!(s.contains("then claude '고쳐 줘' --add-dir /logs; else"));
+    }
+
+    #[test]
+    fn cmd_keeps_odd_folders() {
+        assert_eq!(cmd_line(&["고쳐 줘".into(), "--add-dir".into(), r"C:\A&B%20\logs".into()]), r#"/s /k "claude "고쳐 줘" --add-dir "C:\A&B%20\logs"""#);
     }
 
     #[test]
