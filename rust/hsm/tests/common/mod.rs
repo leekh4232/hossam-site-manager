@@ -114,6 +114,12 @@ impl Drop for Env {
     }
 }
 
+/// 관리자가 떠 있는지
+pub fn up(e: &Env) -> bool {
+    let config: Value = serde_json::from_str(&e.read("data/config.json")).unwrap();
+    TcpStream::connect(("127.0.0.1", config["port"].as_u64().unwrap() as u16)).is_ok()
+}
+
 /// 주소를 다듬지 않고 그대로 보냄. (상태, 본문). 연결하지 못하면 0
 pub fn get(port: u16, path: &str) -> (u16, String) {
     let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) else { return (0, String::new()) };

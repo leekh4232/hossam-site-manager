@@ -292,7 +292,7 @@ dependencies = [
 
 [[package]]
 name = "hsm"
-version = "0.12.3"
+version = "0.12.4"
 dependencies = [
  "ed25519-dalek",
  "getrandom",

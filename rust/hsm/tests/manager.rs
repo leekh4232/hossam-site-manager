@@ -7,12 +7,6 @@ use std::process::{Command, Stdio};
 use common::*;
 use serde_json::json;
 
-/// 관리자가 떠 있는지
-fn up(e: &Env) -> bool {
-    let config: serde_json::Value = serde_json::from_str(&e.read("data/config.json")).unwrap();
-    std::net::TcpStream::connect(("127.0.0.1", config["port"].as_u64().unwrap() as u16)).is_ok()
-}
-
 fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }

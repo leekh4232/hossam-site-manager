@@ -100,27 +100,92 @@ fn apache_service() {
     let exe = env!("CARGO_BIN_EXE_hsm");
     e.put("limited.cmd", &format!("@set HSM_DATA_DIR={}\r\n@set HSM_NO_TRAY=1\r\n@set https_proxy=http://127.0.0.1:9\r\n@\"{exe}\" run > \"{}\" 2>&1\r\n", e.path("data").replace('/', "\\"), e.path("limited.log").replace('/', "\\")));
     println!("{}", ok("runas", &["/trustlevel:0x20000", &e.path("limited.cmd").replace('/', "\\")]));
-    until("보통 권한의 관리자", || {
-        let config: serde_json::Value = serde_json::from_str(&e.read("data/config.json")).unwrap();
-        std::net::TcpStream::connect(("127.0.0.1", config["port"].as_u64().unwrap() as u16)).is_ok()
-    });
+    until("보통 권한의 관리자", || up(&e));
     let why = e.fails(&["apache_control", "action=stop"]);
     assert!(why.contains("관리자 권한") && why.contains(NAME), "{why}");
     assert_eq!(get(main, "/").0, 200);
-    // 진단
-    let win = |p: &str| e.path(p).replace('/', "\\");
-    let pause = || std::thread::sleep(std::time::Duration::from_secs(10));
+    // 다시 읽기는 보통 권한으로도 되므로 설정은 바꿀 수 있음
     let moved = port();
-    println!("앱: {:?}", e.run(&["apache_settings", &format!("listen=[\"127.0.0.1:{moved}\"]")]));
-    pause();
-    println!("옛 포트 {} 새 포트 {}\n오류 기록: {}", get(main, "/").0, get(moved, "/").0, e.read("error.log"));
-    e.put("raw.cmd", &format!("@\"{0}\" -k restart -n {NAME} > \"{1}\" 2>&1\r\n@echo code %errorlevel% >> \"{1}\"\r\n@sc control {NAME} 128 >> \"{1}\" 2>&1\r\n@\"{0}\" -k stop -n {NAME} >> \"{1}\" 2>&1\r\n@sc sdshow {NAME} >> \"{1}\" 2>&1\r\n@whoami /groups >> \"{1}\"\r\n@echo end >> \"{1}\"\r\n", win("Apache24/bin/httpd.exe"), win("raw.log")));
-    ok("runas", &["/trustlevel:0x20000", &win("raw.cmd")]);
-    pause();
-    println!("보통 권한 원문: {}", String::from_utf8_lossy(&std::fs::read(e.at("raw.log")).unwrap()));
-    println!("옛 포트 {} 새 포트 {}", get(main, "/").0, get(moved, "/").0);
-    println!("관리자 권한 원문: {}", ok(&httpd, &["-k", "restart", "-n", NAME]));
-    pause();
-    println!("옛 포트 {} 새 포트 {}\n오류 기록: {}", get(main, "/").0, get(moved, "/").0, e.read("error.log"));
-    panic!("진단 끝");
+    e.hsm(&["apache_settings", &format!("listen=[\"127.0.0.1:{moved}\"]")]);
+    until("바꾼 포트로 열림", || get(moved, "/").0 == 200);
+    e.hsm(&["manager", "stop"]);
+    ok(&httpd, &["-k", "stop", "-n", NAME]);
+    ok(&httpd, &["-k", "uninstall", "-n", NAME]);
+}
+
+/// 실제 작업 스케줄러와 트레이(S6 S37 Q6 Q17). 마우스 대신 트레이의 창에 같은 메시지를 보냄
+#[cfg(windows)]
+#[test]
+fn tray_and_logon_task() {
+    if !on_actions() {
+        return;
+    }
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::UI::Shell::{NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect};
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let find = |class: &str, title: &str| {
+        let title = wide(title);
+        unsafe { FindWindowW(wide(class).as_ptr(), if title.len() == 1 { std::ptr::null() } else { title.as_ptr() }) }
+    };
+    let tray = || find("HsmTray", "");
+    let send = |to: HWND, msg: u32, w: usize, l: isize| assert_ne!(unsafe { PostMessageW(to, msg, w, l) }, 0);
+    let icon = || unsafe {
+        let mut id: NOTIFYICONIDENTIFIER = std::mem::zeroed();
+        id.cbSize = std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32;
+        (id.hWnd, id.uID) = (tray(), 1);
+        Shell_NotifyIconGetRect(&id, &mut std::mem::zeroed()) == 0
+    };
+    unsafe extern "system" fn console(hwnd: HWND, out: LPARAM) -> i32 {
+        let mut name = [0u16; 64];
+        let len = unsafe { GetClassNameW(hwnd, name.as_mut_ptr(), 64) } as usize;
+        let name = String::from_utf16_lossy(&name[..len]);
+        if unsafe { IsWindowVisible(hwnd) } != 0 && ["ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"].contains(&name.as_str()) {
+            unsafe { (*(out as *mut Vec<usize>)).push(hwnd as usize) };
+        }
+        1
+    }
+    let consoles = || {
+        let mut found: Vec<usize> = Vec::new();
+        unsafe { EnumWindows(Some(console), &raw mut found as LPARAM) };
+        found
+    };
+    // 1분마다 도는 작업이 한 번은 돌 때까지 봄
+    let watch = |what: &str, ok: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(75);
+        while Instant::now() < end {
+            assert!(ok(), "{what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+
+    let e = Env::new("tray", true, serde_json::json!({}));
+    let before = consoles();
+    e.hsm(&["autostart", "on"]);
+    until("작업이 관리자를 띄움", || up(&e) && !tray().is_null());
+    watch("콘솔 창이 뜸", &|| consoles().iter().all(|c| before.contains(c)));
+
+    let _ = Command::new("taskkill").args(["/F", "/IM", "explorer.exe"]).output();
+    until("탐색기가 꺼짐", || !icon());
+    Command::new("explorer.exe").spawn().unwrap();
+    until("다시 켠 탐색기에 아이콘이 돌아옴", icon);
+
+    send(tray(), WM_APP + 1, 0, WM_RBUTTONUP as isize);
+    until("메뉴가 열림", || !find("#32768", "").is_null());
+    // 위쪽 화살표는 맨 아래 항목 「모두 끄고 종료」를 고름
+    send(tray(), WM_KEYDOWN, 0x26, 0);
+    send(tray(), WM_KEYDOWN, 0x0D, 0);
+    until("물어봄", || !find("#32770", "모두 끄기").is_null());
+    send(find("#32770", "모두 끄기"), WM_COMMAND, IDYES as usize, 0);
+    until("꺼짐", || !up(&e) && tray().is_null());
+    watch("관리자가 다시 뜸", &|| !up(&e));
+
+    let start = e.command(&["manager", "start"]).env_remove("HSM_NO_TRAY").status().unwrap();
+    assert!(start.success());
+    until("다시 켬", || up(&e) && !tray().is_null());
+    send(tray(), WM_ENDSESSION, 1, 0);
+    until("로그오프 알림에 정리하고 끝남", || tray().is_null());
+    e.run(&["autostart", "off"]);
 }

@@ -624,17 +624,29 @@ fn signal(action: &str) -> Result<(i32, String)> {
     Ok((0, String::new()))
 }
 
-/// httpd -k 는 서비스로 등록한 Apache 에만 들음. 압축만 푼 Apache 는 직접 띄우고, 끄기와 다시 읽기는
-/// httpd 가 기다리는 이벤트(apPID_shutdown, apPID_restart)로 알림
+/// 서비스로 등록한 Apache 는 서비스 관리자(sc)로 다룸. httpd -k restart 는 권한이 없어도 성공으로 끝나고 까닭을 Apache 오류
+/// 기록에만 남김. 압축만 푼 Apache 는 직접 띄우고, 끄기와 다시 읽기는 httpd 가 기다리는 이벤트(apPID_shutdown, apPID_restart)로 알림
 #[cfg(windows)]
 fn signal(action: &str) -> Result<(i32, String)> {
     if let Some(name) = service()? {
-        let (code, out) = httpd(&["-k", action, "-n", &name])?;
-        if needs_admin(&out) {
+        let args: &[&str] = match action {
+            "restart" => &["sc", "control", &name, "128"], // 128: Apache 가 다시 읽기로 정한 번호. 보통 권한으로도 됨
+            _ => &["sc", action, &name],
+        };
+        let end = Instant::now() + Duration::from_secs(10);
+        let (code, out) = loop {
+            let done = run(args, 30.0);
+            // 1056: 이미 실행 중. 방금 끈 서비스가 멈추는 동안에도 나옴
+            if done.0 != 1056 || Instant::now() > end {
+                break done;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        // sc 는 윈도우의 오류 번호로 끝남. 5: 액세스 거부
+        if code == 5 {
             crate::bail!("Apache 가 윈도우 서비스({name})라 관리자 권한이 있어야 켜고 끔. 윈도우의 「서비스」 앱에서 {name} 을 켜거나 끔");
         }
-        // httpd 는 서비스를 다루지 못해도 0 으로 끝나고 (OS 번호) 가 든 오류만 남김
-        return Ok((if out.contains("(OS ") { 1 } else { code }, out));
+        return Ok((code, out));
     }
     if action == "start" {
         start_directly()?;
@@ -644,12 +656,6 @@ fn signal(action: &str) -> Result<(i32, String)> {
         crate::proc::set_event(&format!("ap{pid}_{event}"))?;
     }
     Ok((0, String::new()))
-}
-
-/// 서비스 관리자를 열 권한이 없어 httpd -k 가 실패했는지. 오류 글은 윈도우의 언어를 따르므로 번호로 봄
-#[cfg(any(windows, test))]
-fn needs_admin(out: &str) -> bool {
-    out.contains("(OS 5)") || out.contains("AH00369")
 }
 
 /// 이 Apache 를 가리키는 서비스의 이름. 꺼져 있는 서비스도 찾음
@@ -1868,12 +1874,6 @@ mod tests {
     }
 
     /// Q11
-    #[test]
-    fn service_without_rights_is_recognized() {
-        assert!(needs_admin("(OS 5)액세스가 거부되었습니다.  : AH00369: Failed to open the Windows service manager, perhaps you forgot to log in as Adminstrator?"));
-        assert!(!needs_admin("(OS 1062)서비스가 시작되지 않았습니다."));
-    }
-
     #[test]
     fn python_type_errors() {
         let m = |v: Value| v.as_object().unwrap().clone();
