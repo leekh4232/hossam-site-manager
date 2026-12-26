@@ -16,6 +16,7 @@
 #include <QFontDatabase>
 #include <QGridLayout>
 #include <QImage>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPalette>
@@ -725,6 +726,8 @@ Window::Window() {
     lay->addLayout(row({autoStart, button("모두 끄고 닫기", [this] { shutDown(); }), button("MCP 등록", [this] { openMcp(); }),
                         button("불편한 점 보내기", [this] { FeedbackDialog(this).exec(); }), check}, 1));
     setCentralWidget(body);
+    // 맥은 화면 맨 위 메뉴 막대에, 윈도우는 창 위쪽에 보임
+    menuBar()->addMenu("도움말")->addAction("사용법", [] { QDesktopServices::openUrl(QUrl("https://hsm.hossam.kr/manual.html")); });
 
     timer = new QTimer(this);
     timer->setInterval(2000);
