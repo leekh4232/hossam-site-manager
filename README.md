@@ -130,6 +130,13 @@ xattr -dr com.apple.quarantine "/Applications/Hossam Site Manager.app"
 
 Apache는 Homebrew 위치에서 찾습니다. 다른 곳에 설치했으면 `config.json`의 `httpd`와 `httpdConf`에 실행 파일과 설정 파일의 절대 경로를 적습니다. 맥에 들어 있는 Apache(`/usr/sbin/httpd`)는 관리자 권한이 필요해 다루지 않습니다.
 
+## 도움말 메뉴
+
+「도움말」 메뉴의 「사용법」을 누르면 [사용법 페이지](https://hsm.hossam.kr/manual.html)가 기본 브라우저에서 열립니다. 0.11.0부터 있습니다.
+
+- **맥**: 관리 창을 앞에 두었을 때 화면 맨 위 메뉴 막대
+- **윈도우**: 관리 창 위쪽 메뉴 막대
+
 ## 트레이 아이콘
 
 맥은 화면 위 메뉴 막대, 윈도우는 작업 표시줄 오른쪽에 아이콘이 있습니다. 아이콘을 마우스 오른쪽 단추로 누르면 메뉴가 열립니다. 왼쪽 단추로 누르면 맥은 같은 메뉴가, 윈도우는 관리 창이 열립니다.
