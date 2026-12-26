@@ -7,11 +7,6 @@ use std::process::Command;
 
 use common::*;
 
-fn on_actions() -> bool {
-    let is = |k: &str, v: &str| std::env::var(k).is_ok_and(|x| x == v);
-    is("GITHUB_ACTIONS", "true") && is("GITHUB_REF_TYPE", "branch")
-}
-
 fn ok(cmd: &str, args: &[&str]) -> String {
     let out = Command::new(cmd).args(args).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);

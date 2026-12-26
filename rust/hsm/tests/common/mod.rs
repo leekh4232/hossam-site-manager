@@ -27,6 +27,12 @@ pub fn port() -> u16 {
     }
 }
 
+/// GitHub Actions 에서 브랜치를 빌드하는 중인지
+pub fn on_actions() -> bool {
+    let is = |k: &str, v: &str| std::env::var(k).is_ok_and(|x| x == v);
+    is("GITHUB_ACTIONS", "true") && is("GITHUB_REF_TYPE", "branch")
+}
+
 /// 같은 파일의 시험을 하나씩 돌림. 함께 띄운 관리자는 같은 안쪽 포트를 고르고, 다른 시험이 띄운 콘솔 창도 보임
 pub fn alone() -> MutexGuard<'static, ()> {
     static ONE: Mutex<()> = Mutex::new(());
