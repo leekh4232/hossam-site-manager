@@ -473,6 +473,7 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 
 ## Python 판과 다른 곳
 
+- 윈도우의 Apache 와 PHP(0.12.2부터): 서비스로 등록하지 않은 Apache 는 `httpd.exe` 를 직접 띄우고, 끄기와 다시 읽기는 PID 와 실행 파일을 확인한 프로세스에 이벤트(`apPID_shutdown`, `apPID_restart`)로 알림. PHP 를 연결할 때 `PHPIniDir` 과 `extension_dir` 의 절대 경로도 적음
 - 「정한 것」의 「그대로 두는 차이」와 아래
 - `sites.json` 을 읽지 못하면 사이트 명령을 모두 그 까닭으로 거절함(Python 은 빈 목록으로 시작해, 사이트를 하나 더하면 망가진 파일을 덮어씀)
 - `hsm`(인자 없음): 묶음 밖 빌드면 「관리 창 실행 파일이 없음」 오류(Python 은 소스에서 창을 띄움)

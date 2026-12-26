@@ -136,7 +136,7 @@ fn ask() -> Result<Ask> {
     let json_part = out.rsplit_once("@@").map(|(_, b)| b).unwrap_or(&out);
     match serde_json::from_str::<Value>(json_part) {
         Ok(Value::Object(mut m)) => {
-            if WIN && !text(&m, "ext").is_some_and(|d| Path::new(&d).is_absolute() && is_dir(&d)) {
+            if WIN && !text(&m, "ext").is_some_and(|d| full_dir(&d)) {
                 m.insert("ext".into(), json!(join(&parent(&exe), "ext")));
             }
             m.insert("binary".into(), json!(exe));
@@ -338,11 +338,15 @@ fn set_value(text: &str, key: &str, value: &str) -> String {
     format!("{}\n{line}\n", text.trim_end_matches(py_space)).trim_start_matches(py_space).to_string()
 }
 
+fn full_dir(p: &str) -> bool {
+    Path::new(p).is_absolute() && is_dir(p)
+}
+
 /// Windows 의 php.ini 예시처럼 extension_dir 이 "ext" 이거나 없으면, php.exe 와 달리 Apache 의 PHP 는 확장을 찾지 못함
 fn with_ext_dir(text: &str, home: &str) -> String {
     let now = Regex::new(r#"(?m)^[ \t]*extension_dir[ \t]*=[ \t]*"?([^"\r\n]*)"#).unwrap();
     let dir = join(home, "ext");
-    if now.captures_iter(text).last().is_some_and(|m| Path::new(&m[1]).is_absolute()) || !is_dir(&dir) {
+    if now.captures_iter(text).last().is_some_and(|m| full_dir(&m[1])) || !is_dir(&dir) {
         return text.to_string();
     }
     set_value(text, "extension_dir", &format!("\"{}\"", slash(&dir)))
