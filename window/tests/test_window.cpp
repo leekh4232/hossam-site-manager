@@ -8,9 +8,13 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QDropEvent>
 #include <QFile>
 #include <QJsonDocument>
+#include <QLabel>
+#include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPlainTextEdit>
@@ -138,6 +142,7 @@ class WindowTests : public QObject {
 
     QTemporaryDir data;
     std::unique_ptr<Fake> fake;
+    QStringList links;  // 브라우저 대신 받은 주소
 
     QJsonObject apache(bool running, const QString &serverName = "localhost") {
         return {{"found", true}, {"running", running}, {"version", "2.4"}, {"backup", "/b"}, {"conf", "/c"},
@@ -146,6 +151,9 @@ class WindowTests : public QObject {
                 {"modules", QJsonArray{QJsonObject{{"name", "rewrite_module"}, {"on", false}}, QJsonObject{{"name", "ssl_module"}, {"on", true}}}},
                 {"php", QJsonObject{{"found", false}, {"problem", "PHP 없음"}}}};
     }
+
+public Q_SLOTS:
+    void opened(const QUrl &url) { links << url.toString(); }
 
 private Q_SLOTS:
     void initTestCase() {
@@ -448,6 +456,27 @@ private Q_SLOTS:
             if (c.first.startsWith("open_"))
                 QCOMPARE(c.second["dir"].toString(), QString("/tmp"));
         }
+    }
+
+    void address_and_help_go_to_browser() {
+        for (const char *scheme : {"http", "https"})
+            QDesktopServices::setUrlHandler(scheme, this, "opened");
+        Window w;
+        w.show();
+        QLabel *address = nullptr;
+        QTRY_VERIFY((address = [&w]() -> QLabel * {
+            for (QLabel *l : w.findChildren<QLabel *>())
+                if (l->isVisible() && l->openExternalLinks())
+                    return l;
+            return nullptr;
+        }()));
+        QTest::mouseClick(address, Qt::LeftButton, Qt::NoModifier, QPoint(address->sizeHint().width() - 15, address->height() / 2));
+        w.menuBar()->actions().first()->menu()->actions().first()->trigger();
+        for (const char *scheme : {"http", "https"})
+            QDesktopServices::unsetUrlHandler(scheme);
+        QCOMPARE(links.size(), 2);
+        QVERIFY(links[0].startsWith("http://") && links[0].contains(":8080"));
+        QVERIFY(links[1].endsWith("/manual.html"));
     }
 
     void quit_all_asks_and_tells_failure() {
