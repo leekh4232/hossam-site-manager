@@ -4,9 +4,16 @@
 mod common;
 
 use std::net::TcpListener;
+use std::sync::{Mutex, MutexGuard};
 
 use common::*;
 use serde_json::{Value, json};
+
+/// 관리자를 함께 띄우면 같은 안쪽 포트를 고르므로 시험을 하나씩 돌림
+fn alone() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn site(e: &Env, id: &str) -> Value {
     let list = e.hsm(&["list"]);
@@ -21,6 +28,7 @@ fn inner_port(e: &Env, id: &str) -> u16 {
 /// 대괄호가 든 폴더, 환경 변수의 역슬래시, 커진 로그, 틀린 줄이 든 사용자의 설정
 #[test]
 fn apache_sites() {
+    let _one = alone();
     let (e, main) = with_apache("apache", true);
     let (php, vhost) = (port(), port());
     e.put("[01] 수업/php/index.html", "PHP-FOLDER");
@@ -60,6 +68,7 @@ fn apache_sites() {
 /// 저장하지 못하면 사이트도 그대로 두고, Apache 가 없어져도 다른 사이트는 다룸
 #[test]
 fn failed_change_leaves_sites_alone() {
+    let _one = alone();
     let (e, _) = with_apache("change", true);
     e.put("web/index.html", "WEB");
     e.put("php/index.html", "PHP");
@@ -115,6 +124,7 @@ fn failed_change_leaves_sites_alone() {
 /// 한글 주석이 든 요구 파일과 이모지를 출력하는 앱. Windows 의 파이썬은 기본 인코딩이 UTF-8 이 아님(Q7 Q8)
 #[test]
 fn flask_speaks_utf8() {
+    let _one = alone();
     let e = Env::new("flask", true, json!({}));
     e.put("A&B%20 앱/requirements.txt", "# 한글 주석: 웹 서버\nflask\n");
     e.put("A&B%20 앱/wsgi.py", "from flask import Flask\napp = Flask(__name__)\nprint('한글 로그 🚀', flush=True)\n\n@app.get('/')\ndef home():\n    print('요청 ✅', flush=True)\n    return 'FLASK'\n");
@@ -126,8 +136,37 @@ fn flask_speaks_utf8() {
         assert_ne!(s["state"], "error", "{s}\n{}", e.read("data/logs/fl/app.log"));
         s["state"] == "running"
     });
-    // running 은 프로세스가 떴다는 뜻이라 포트는 조금 뒤에 열림
-    until("앱이 답함", || get(web, "/").1.contains("FLASK"));
+    assert!(get(web, "/").1.contains("FLASK"));
     let log = e.read("data/logs/fl/app.log");
     assert!(log.contains("한글 로그 🚀") && log.contains("요청 ✅"), "{log}");
+}
+
+/// 꺼 둔 사이에 다른 프로그램이 안쪽 포트를 가져가도 다시 켜면 열림(S44)
+#[test]
+fn taken_inner_port_is_replaced() {
+    let _one = alone();
+    let e = Env::new("taken", true, json!({}));
+    e.put("app/server.js", "require('http').createServer((q, r) => r.end('APP')).listen(process.env.PORT, process.env.HOST);");
+    let web = port();
+    let opens = || until("앱이 답함", || get(web, "/").1.contains("APP"));
+    e.hsm(&["manager", "start"]);
+    e.hsm(&["add", "app", "kind=express", &format!("dir={}", e.path("app")), &format!("port={web}")]);
+    opens();
+    let first = inner_port(&e, "app");
+    e.hsm(&["restart", "app"]);
+    opens();
+    assert_eq!(inner_port(&e, "app"), first);
+
+    e.hsm(&["stop", "app"]);
+    let _first = TcpListener::bind(("127.0.0.1", first)).unwrap();
+    e.hsm(&["start", "app"]);
+    opens();
+    let second = inner_port(&e, "app");
+    assert_ne!(second, first);
+
+    e.hsm(&["manager", "stop"]);
+    let _second = TcpListener::bind(("127.0.0.1", second)).unwrap();
+    e.hsm(&["manager", "start"]);
+    opens();
+    assert!(![first, second].contains(&inner_port(&e, "app")));
 }

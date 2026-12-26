@@ -505,11 +505,29 @@ fn op_remove(id: &str) -> Result<Value> {
     Ok(json!({"removed": id}))
 }
 
-fn op_start(id: &str) -> Result<Value> {
-    let mut m = find(id)?.to_map();
+/// 켤 사이트. 꺼져 있는 동안 다른 프로그램이 안쪽 포트를 가져갔으면 새로 고름
+fn to_start(s: &Site) -> Result<Site> {
+    let mut m = s.to_map();
     m.insert("stopped".into(), json!(false));
-    let s = check_new(m)?;
+    let ours = !s.stopped
+        && if s.kind == Kind::Php {
+            apache::running().unwrap_or(true)
+        } else {
+            M.apps.lock().unwrap().get(&s.id).is_some_and(|a| a.proc.pid().is_some())
+        };
+    if !ours && s.inner_port.is_some_and(|p| !util::is_port_free(p)) {
+        m.remove("innerPort");
+    }
+    check_new(m)
+}
+
+fn op_start(id: &str) -> Result<Value> {
+    let old = find(id)?;
+    let s = to_start(&old)?;
     replace(&s)?;
+    if s.inner_port != old.inner_port {
+        stop_app(id);
+    }
     let app = M.apps.lock().unwrap().get(id).cloned();
     if app.is_none_or(|a| matches!(a.state(), State::Stopped | State::Error) || a.proc.state() == ProcState::Crashed) {
         start_app(&s);
@@ -526,9 +544,7 @@ fn op_stop(id: &str) -> Result<Value> {
 }
 
 fn op_restart(id: &str) -> Result<Value> {
-    let mut m = find(id)?.to_map();
-    m.insert("stopped".into(), json!(false));
-    let s = check_new(m)?;
+    let s = to_start(&find(id)?)?;
     replace(&s)?;
     stop_app(id);
     if s.kind == Kind::Php {
@@ -782,10 +798,17 @@ pub fn start() {
             }
         }
         cleanup_orphans();
-        for s in sites() {
-            if !s.stopped {
-                start_app(&s);
+        for mut s in sites() {
+            if s.stopped || !s.has_app() {
+                continue;
             }
+            if let Ok(new) = to_start(&s)
+                && new.inner_port != s.inner_port
+                && replace(&new).is_ok()
+            {
+                s = new;
+            }
+            start_app(&s);
         }
     }
     std::thread::spawn(watch_code);
