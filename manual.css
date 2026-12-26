@@ -1,0 +1,82 @@
+/* 사용법 페이지(manual.html) 전용. 색과 간격은 tokens.css, 버튼과 메뉴는 site.css 를 씀 */
+:root { --mark: #d62828; }
+.nav__links a[aria-current] { color: var(--color-ink); }
+
+.manual { display: grid; grid-template-columns: 13.5rem minmax(0, 1fr); gap: var(--space-2xl); padding-block: var(--space-xl) var(--section-gap-s); }
+.top { display: grid; gap: var(--space-md); }
+.top h1 { font-size: clamp(2.5rem, 3vw + 1rem, 3.75rem); }
+.top .small { color: var(--color-muted); }
+
+.toc { align-self: start; position: sticky; top: var(--space-lg); max-height: calc(100vh - var(--space-xl)); overflow-y: auto; font-size: var(--text-sm); scrollbar-width: thin; }
+.toc summary { font-weight: 600; cursor: pointer; }
+.toc ol, .toc ul { margin: 0; padding: 0; list-style: none; }
+.toc a { display: block; padding-block: 5px; color: var(--color-muted); line-height: 1.4; text-decoration: none; }
+.toc a:hover { color: var(--color-ink); }
+.toc ol > li { padding-block: var(--space-xs); }
+.toc ol > li > a { color: var(--color-ink); font-weight: 600; }
+.toc ul { padding-left: var(--space-sm); border-left: var(--rule-hair) solid var(--color-rule); }
+
+.part { padding-block: var(--space-2xl) 0; }
+.part > * + * { margin-top: var(--space-lg); }
+.part h2 { padding-top: var(--space-xl); border-top: var(--rule-hair) solid var(--color-rule); font-size: clamp(1.875rem, 1.6vw + 1rem, 2.5rem); }
+.part h3 { max-width: none; font-size: var(--text-xl); }
+.part > h3 { margin-top: var(--space-2xl); }
+.part h4 { margin: 0; font-size: var(--text-md); color: var(--color-accent); }
+section.part p:not(.lead) { color: var(--color-ink-2); }
+.part b { color: var(--color-ink); font-weight: 600; }
+.part code { padding: 0.1em 0.35em; border-radius: var(--radius-part); background: var(--color-paper-3); font-size: 0.9em; overflow-wrap: anywhere; }
+.part pre code { padding: 0; background: none; font-size: inherit; overflow-wrap: normal; }
+.part li pre, .part details pre { margin: var(--space-xs) 0 0; padding: var(--space-sm); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-part); background: var(--color-paper-2); font-size: var(--text-xs); overflow-x: auto; }
+.part kbd { padding: 0.1em 0.45em; border: var(--rule-hair) solid var(--metal-hi); border-radius: var(--radius-part); background: var(--color-paper-3); font: 500 0.875em var(--font-body); }
+
+.brief { display: grid; gap: var(--space-xs); padding: var(--space-md) var(--space-lg); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); background: var(--color-paper-2); }
+.brief > div { display: grid; grid-template-columns: 3rem minmax(0, 1fr); gap: var(--space-md); }
+.brief dt { color: var(--color-accent); font-weight: 600; }
+.brief dd { margin: 0; }
+
+/* 왼쪽은 할 일, 오른쪽은 그 화면. 단계 번호의 색과 모양을 그림 속 번호와 맞춤 */
+.scene { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); gap: var(--space-xl); align-items: start; padding-block: var(--space-md); }
+.scene:has(.pics:empty) { grid-template-columns: minmax(0, 1fr); }
+.scene .pics:empty { display: none; }
+.scene > ol, .keys { display: grid; gap: var(--space-md); margin: 0; padding: 0; list-style: none; counter-reset: step var(--from, 0); }
+.scene > ol > li, .keys > li { position: relative; min-height: 1.75rem; padding-left: 2.5rem; counter-increment: step; }
+.scene > ol > li::before, .keys > li::before { content: counter(step); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 50%; background: var(--mark); color: #fff; font-size: var(--text-sm); font-weight: 700; line-height: 1; }
+.say > *, .part details > div > * { margin-block: 0; }
+.say, .pics { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); }
+.part figure { margin: 0; }
+.part figure a { display: block; width: fit-content; max-width: 100%; }
+.part figure img { width: auto; max-width: min(100%, var(--w)); height: auto; border-radius: 10px; }
+.part figcaption { margin-top: var(--space-xs); color: var(--color-muted); font-size: var(--text-sm); }
+.ends { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); padding: var(--space-lg); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); background: var(--color-band); }
+
+.tour { display: grid; gap: var(--space-xl); }
+.keys { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-md) var(--space-xl); }
+.keys b { display: block; }
+.keys li { color: var(--color-ink-2); }
+
+.list, .plain { display: grid; gap: var(--space-xs); margin-bottom: 0; padding-left: 1.25em; color: var(--color-ink-2); }
+section.part .note { max-width: none; padding: var(--space-md) var(--space-lg); border-left: 3px solid var(--metal-hi); background: var(--color-paper-2); }
+section.part .note.warn { border-left-color: var(--color-accent); }
+.get { display: flex; align-items: center; justify-content: space-between; gap: var(--space-lg); padding: var(--space-lg); border: var(--rule-hair) solid var(--color-accent); border-radius: var(--radius-card); }
+.get > div { display: grid; gap: var(--space-xs); }
+
+.grid { width: 100%; border-collapse: collapse; text-align: left; }
+.grid th, .grid td { padding: var(--space-sm) var(--space-md) var(--space-sm) 0; border-bottom: var(--rule-hair) solid var(--color-rule); vertical-align: top; font-weight: 400; color: var(--color-ink-2); }
+.grid thead th { color: var(--color-muted); font-size: var(--text-sm); }
+.grid tbody th { color: var(--color-ink); font-weight: 600; }
+
+.part details { margin-top: 0; border-bottom: var(--rule-hair) solid var(--color-rule); }
+.part summary { padding-block: var(--space-md); font-weight: 600; cursor: pointer; }
+.part details > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); padding: 0 0 var(--space-lg) var(--space-lg); }
+
+@media (max-width: 60rem) {
+  .manual, .scene, .keys { grid-template-columns: minmax(0, 1fr); }
+  .manual { gap: var(--space-lg); padding-top: var(--space-lg); }
+  .scene { gap: var(--space-lg); }
+  .toc { position: static; max-height: none; padding: var(--space-md) var(--space-lg); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); font-size: var(--text-md); }
+  .toc a { padding-block: var(--space-xs); }
+}
+@media (max-width: 40rem) {
+  .get { flex-direction: column; align-items: stretch; }
+  .ends { padding: var(--space-md); }
+}
