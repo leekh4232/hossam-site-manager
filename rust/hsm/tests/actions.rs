@@ -107,9 +107,22 @@ fn apache_service() {
     let why = e.fails(&["apache_control", "action=stop"]);
     assert!(why.contains("관리자 권한") && why.contains(NAME), "{why}");
     assert_eq!(get(main, "/").0, 200);
+    // 진단
+    let win = |p: &str| e.path(p).replace('/', "\\");
+    e.put("raw.cmd", &format!("@\"{0}\" -k restart -n {NAME} > \"{1}\" 2>&1\r\n@echo code %errorlevel% >> \"{1}\"\r\n@\"{0}\" -k stop -n {NAME} >> \"{1}\" 2>&1\r\n@echo end >> \"{1}\"\r\n", win("Apache24/bin/httpd.exe"), win("raw.log")));
+    ok("runas", &["/trustlevel:0x20000", &win("raw.cmd")]);
+    until("진단", || e.read("raw.log").contains("end"));
+    println!("보통 권한 원문: {}", String::from_utf8_lossy(&std::fs::read(e.at("raw.log")).unwrap()));
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    println!("오류 기록: {}", e.read("error.log"));
     // 다시 읽기는 보통 권한으로도 되므로 설정은 바꿀 수 있음
     let moved = port();
     e.hsm(&["apache_settings", &format!("listen=[\"127.0.0.1:{moved}\"]")]);
+    std::thread::sleep(std::time::Duration::from_secs(15));
+    println!("바꾼 뒤 {}\n오류 기록: {}\n설정: {}", get(moved, "/").0, e.read("error.log"), e.read("httpd.conf"));
+    println!("관리자 권한 원문: {}", ok(&httpd, &["-k", "restart", "-n", NAME]));
+    std::thread::sleep(std::time::Duration::from_secs(15));
+    println!("관리자 권한 뒤 {}\n오류 기록: {}", get(moved, "/").0, e.read("error.log"));
     until("바꾼 포트로 열림", || get(moved, "/").0 == 200);
     e.hsm(&["manager", "stop"]);
     ok(&httpd, &["-k", "stop", "-n", NAME]);

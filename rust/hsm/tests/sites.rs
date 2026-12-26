@@ -126,7 +126,8 @@ fn flask_speaks_utf8() {
         assert_ne!(s["state"], "error", "{s}\n{}", e.read("data/logs/fl/app.log"));
         s["state"] == "running"
     });
-    assert!(get(web, "/").1.contains("FLASK"));
+    // running 은 프로세스가 떴다는 뜻이라 포트는 조금 뒤에 열림
+    until("앱이 답함", || get(web, "/").1.contains("FLASK"));
     let log = e.read("data/logs/fl/app.log");
     assert!(log.contains("한글 로그 🚀") && log.contains("요청 ✅"), "{log}");
 }
