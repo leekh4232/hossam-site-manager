@@ -585,6 +585,16 @@ void UpdateDialog::failed(const QString &message) {
 
 // ---- 사이트 목록
 
+// 카드의 주소 링크. 보이는 글의 // 뒤에 줄바꿈을 막는 글자(U+2060)를 넣어 http:// 만 앞줄에 남지 않게 함
+static QString siteLink(const QString &url) {
+    return QStringLiteral("<a href=\"%1\">%2</a>").arg(escapeHtml(url), escapeHtml(rstrip(url, '/')).replace("//", QStringLiteral("//\u2060")));
+}
+
+// 카드의 정보 줄. 줄이 길면 · 뒤에서 바뀜
+static QString infoLine(const QStringList &parts) {
+    return parts.join("&nbsp;&nbsp;·&nbsp; ");
+}
+
 SiteCard::SiteCard(Window *window, const QJsonObject &s) {
     setObjectName("card");
     QString st = s["state"].toString();
@@ -604,14 +614,11 @@ SiteCard::SiteCard(Window *window, const QJsonObject &s) {
         buttons << button("QR 코드", [window, s] { window->share(s); });
     buttons << button("설정", [window, s] { window->edit(s); });
 
-    auto link = [](const QString &url) {
-        return QStringLiteral("<a href=\"%1\">%2</a>").arg(escapeHtml(url), escapeHtml(rstrip(url, '/')));
-    };
     QStringList where;
     if (on) {
-        where << link(s["url"].toString());
+        where << siteLink(s["url"].toString());
         if (truthy(s["lanUrl"]))
-            where << link(s["lanUrl"].toString());
+            where << siteLink(s["lanUrl"].toString());
     } else {
         where << QStringLiteral("포트 %1").arg(str(s["port"]));
     }
@@ -620,7 +627,7 @@ SiteCard::SiteCard(Window *window, const QJsonObject &s) {
         parts << "비밀번호 보호";
     if (truthy(s["certExpires"]))
         parts << QStringLiteral("인증서 %1까지").arg(s["certExpires"].toString());
-    QLabel *info = label(parts.join("&nbsp;&nbsp;·&nbsp;&nbsp;"), "muted", true);
+    QLabel *info = label(infoLine(parts), "muted", true);
     info->setTextFormat(Qt::RichText);
     info->setOpenExternalLinks(true);
     auto *lay = new QGridLayout(this);
@@ -649,14 +656,13 @@ VhostCard::VhostCard(Window *window, const QJsonObject &v, bool on) {
     setObjectName("card");
     QLabel *state = label(on ? "● 실행 중" : "● 중지됨");
     state->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;").arg(on ? GREEN : GRAY));
-    QString url = escapeHtml(v["url"].toString());
-    QStringList parts{"Apache 가상 호스트", on ? QStringLiteral("<a href=\"%1\">%2</a>").arg(url, rstrip(url, '/'))
+    QStringList parts{"Apache 가상 호스트", on ? siteLink(v["url"].toString())
                                                 : QStringLiteral("포트 %1").arg(str(v["port"]))};
     if (!truthy(v["root"]))
         parts << "문서 폴더 없음";
     if (!truthy(v["managed"]))
         parts << "직접 만든 설정";
-    QLabel *info = label(parts.join("&nbsp;&nbsp;·&nbsp;&nbsp;"), "muted", true);
+    QLabel *info = label(infoLine(parts), "muted", true);
     info->setToolTip(v["root"].toString());
     info->setTextFormat(Qt::RichText);
     info->setOpenExternalLinks(true);
@@ -703,7 +709,7 @@ Window::Window() {
 
     // 예전 창은 여기서 등록 파일을 바로 읽었음. 이제 hsm 에 물어 관리자가 뜬 뒤에 채움
     autoStart = new QCheckBox("로그인할 때 자동 시작");
-    connect(autoStart, &QCheckBox::clicked, this, [this](bool on) { setAutostart(on); });
+    connect(autoStart, &QCheckBox::toggled, this, [this](bool on) { setAutostart(on); });
     // 버전은 hsm 이 list 로 알려 줌. 그 전에는 함께 빌드한 버전을 보임
     check = button(QStringLiteral("v%1 · 업데이트 확인").arg(version), [this] { checkUpdate(true); });
 
@@ -812,7 +818,7 @@ void Window::refresh() {
                      setVersion(d["version"].toString());
                      // 트레이에서 자동 시작을 바꾸면 따라감(hsm 이 list 답에 autostart 를 넣을 때. NEEDS.md)
                      if (d["autostart"].isBool() && autoStart->isEnabled())
-                         autoStart->setChecked(d["autostart"].toBool());
+                         showAutostart(d["autostart"].toBool());
                      // 앱을 설치하거나 지우면 단추를 새로 그림
                      if (d["apps"].toObject() != apps) {
                          apps = d["apps"].toObject();
@@ -975,8 +981,14 @@ void Window::share(const QJsonObject &s) {
                  [this, id](const QJsonObject &r) { ShareDialog(this, id.toString(), r).exec(); }, [this](const QString &m) { say(m); });
 }
 
+void Window::showAutostart(bool on) {
+    // 지금 상태를 보이기만 함. 사용자가 바꾼 것으로 받아 다시 등록하지 않게 신호를 막음
+    QSignalBlocker quiet(autoStart);
+    autoStart->setChecked(on);
+}
+
 void Window::loadAutostart() {
-    inBackground(this, [] { return Backend::autostartEnabled(); }, [this](bool on) { autoStart->setChecked(on); }, [](const QString &) {});
+    inBackground(this, [] { return Backend::autostartEnabled(); }, [this](bool on) { showAutostart(on); }, [](const QString &) {});
 }
 
 void Window::setAutostart(bool on) {

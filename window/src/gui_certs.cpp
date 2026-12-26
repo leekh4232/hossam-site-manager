@@ -5,6 +5,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -34,7 +35,7 @@ void clear(QVBoxLayout *box) {
 class CertForm : public Form {
 public:
     CertForm(QWidget *parent, const QString &command, const QJsonObject &data) : Form(parent), command(command) {
-        resize(560, 0);
+        setMinimumWidth(560);
         form = new QVBoxLayout(this);
         form->setContentsMargins(24, 20, 24, 18);
         form->setSpacing(12);
@@ -64,7 +65,7 @@ public:
             QJsonArray before = data["certs"].toArray();
             if (before.isEmpty())
                 before = data["cas"].toArray();
-            dir = text(before.isEmpty() ? QString() : QFileInfo(before.last()["cert"].toString()).absolutePath());
+            dir = text(before.isEmpty() ? QString() : QDir::toNativeSeparators(QFileInfo(before.last()["cert"].toString()).absolutePath()));
             form->addWidget(field("저장 폴더", picker(dir, true)));
             if (isIssue)
                 addHosts(data);
@@ -76,7 +77,18 @@ public:
         form->addLayout(row({button("취소", [this] { reject(); }), save}, 0));
     }
 
+protected:
+    void showEvent(QShowEvent *event) override {
+        Form::showEvent(event);
+        fit();
+    }
+
 private:
+    void fit() {
+        // 창의 기본 최소 높이는 줄바꿈한 글을 한 줄로 세어 입력 칸이 눌림
+        setMinimumHeight(layout()->totalHeightForWidth(minimumWidth()));
+    }
+
     void addHosts(const QJsonObject &data) {
         QStringList lines;
         for (const QJsonValue &h : data["hosts"].toArray())
@@ -118,6 +130,7 @@ private:
                      [this](const QString &m) {
                          save->setEnabled(true);
                          fail->setText(m);
+                         fit();
                      });
     }
 

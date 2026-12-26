@@ -458,8 +458,7 @@ fn op_cert_apply(id: &str, cert: &Value, lan: Option<&Value>) -> Result<Value> {
         changes.insert("tls".into(), Value::Null);
         changes.insert("ca".into(), Value::Null);
     } else {
-        let cert = id_text(Some(cert));
-        let (key, ca) = crate::certs::find_issued(&cert)?;
+        let (cert, key, ca) = crate::certs::find_issued(&id_text(Some(cert)))?;
         let port = find(id)?.ca.map(|c| c.port);
         changes.insert("tls".into(), json!({"cert": cert, "key": key}));
         changes.insert("ca".into(), json!({"cert": ca, "port": port}));

@@ -55,10 +55,10 @@ pub fn date(t: f64) -> String {
     util::utc_iso(t)[..10].to_string()
 }
 
-/// 발급한 인증서의 (키 경로, CA 인증서 경로)
-pub fn find_issued(cert: &str) -> Result<(String, String)> {
-    let found = read()?.certs.into_iter().find(|e| e.cert == cert);
-    found.and_then(|e| Some((e.key, e.ca?))).ok_or_else(|| HsmError(format!("발급한 목록에 없는 인증서: {cert}")))
+/// 발급한 인증서의 (인증서 경로, 키 경로, CA 인증서 경로)
+pub fn find_issued(cert: &str) -> Result<(String, String, String)> {
+    let found = read()?.certs.into_iter().find(|e| same_file(&e.cert, cert));
+    found.and_then(|e| Some((e.cert, e.key, e.ca?))).ok_or_else(|| HsmError(format!("발급한 목록에 없는 인증서: {cert}")))
 }
 
 // ---- 보기
@@ -411,7 +411,7 @@ fn op_cert_issue(args: &Map<String, Value>) -> Result<Value> {
 
 fn find_ca(store: &Store, args: &Map<String, Value>) -> Result<Entry> {
     let cert = text(args, "ca", "CA 를")?;
-    store.cas.iter().find(|e| e.cert == cert).cloned().ok_or_else(|| HsmError(format!("등록하지 않은 CA: {cert}")))
+    store.cas.iter().find(|e| same_file(&e.cert, cert)).cloned().ok_or_else(|| HsmError(format!("등록하지 않은 CA: {cert}")))
 }
 
 /// 목록에서 뺌. trash 면 파일도 휴지통으로 옮김. 쓰는 곳이 있으면 멈추고, force 면 그곳의 HTTPS 를 끄고 옮김.
@@ -420,9 +420,10 @@ fn op_cert_forget(args: &Map<String, Value>) -> Result<Value> {
     let cert = text(args, "cert", "인증서를")?;
     let mut store = read()?;
     let (trash, force) = (flag(args, "trash")? == Some(true), flag(args, "force")? == Some(true));
-    let Some(entry) = store.cas.iter().chain(&store.certs).find(|e| e.cert == cert).cloned() else {
+    let Some(entry) = store.cas.iter().chain(&store.certs).find(|e| same_file(&e.cert, cert)).cloned() else {
         crate::bail!("목록에 없는 인증서: {cert}");
     };
+    let cert = entry.cert.as_str();
     let (mut trashed, mut unset) = (Vec::new(), Vec::new());
     if trash {
         let used = |v: &Value| uses(v, &entry, &store);

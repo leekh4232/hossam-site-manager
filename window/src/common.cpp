@@ -2,6 +2,7 @@
 
 #include <QCheckBox>
 #include <QCoreApplication>
+#include <QDir>
 #include <QFileDialog>
 #include <QIntValidator>
 #include <QMetaObject>
@@ -148,8 +149,8 @@ QWidget *Form::picker(QLineEdit *w, bool folder) {
     auto pick = [this, w, folder] {
         QString path = folder ? QFileDialog::getExistingDirectory(this, QStringLiteral("폴더 선택"), w->text())
                               : QFileDialog::getOpenFileName(this, QStringLiteral("파일 선택"), w->text());
-        if (!path.isEmpty())
-            w->setText(path);
+        if (!path.isEmpty())  // 폴더를 고르면 끝에 / 가 붙어 오기도 함
+            w->setText(QDir::toNativeSeparators(QDir::cleanPath(path)));
     };
     auto *box = new QWidget;
     QHBoxLayout *lay = row({w, button(QStringLiteral("선택"), pick)});

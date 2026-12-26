@@ -332,7 +332,7 @@ void ApacheDialog::switches(const QList<std::tuple<QString, bool, std::function<
         const auto &[t, on, go] = items[i];
         auto *c = new QCheckBox(t);
         c->setChecked(on);
-        connect(c, &QCheckBox::clicked, c, go);
+        connect(c, &QCheckBox::toggled, c, go);  // 접근성 기능으로 바꾸면 clicked 가 오지 않음
         grid->addWidget(c, i / columns, i % columns);
         boxes << c;
     }
@@ -469,7 +469,7 @@ void ApacheDialog::extensions(const QJsonObject &d) {
         }
         auto *c = new QCheckBox(n);
         c->setChecked(x["on"].toBool());
-        connect(c, &QCheckBox::clicked, c, [this, n](bool on) { doIt("php_extension", {{"name", n}, {"action", on ? "enable" : "disable"}}); });
+        connect(c, &QCheckBox::toggled, c, [this, n](bool on) { doIt("php_extension", {{"name", n}, {"action", on ? "enable" : "disable"}}); });
         QList<QWidget *> parts{c};
         if (n != "opcache")
             parts << button("지우기", [this, n] { uninstall(n); });

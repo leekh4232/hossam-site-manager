@@ -168,6 +168,7 @@ private:
     void openMcp();
     void openCerts();
     void setAutostart(bool on);
+    void showAutostart(bool on);
     void loadAutostart();
     void shutDown();
 

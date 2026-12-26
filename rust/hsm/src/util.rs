@@ -355,7 +355,8 @@ fn can_listen(host: &str, port: u16) -> bool {
     std::net::TcpListener::bind((host, port)).is_ok()
 }
 
-/// Windows 는 SO_EXCLUSIVEADDRUSE 를 켜야 남이 연 포트를 겹쳐 열지 못함
+/// Windows 는 SO_EXCLUSIVEADDRUSE 를 켜야 남이 연 포트를 겹쳐 열지 못함.
+/// 0.0.0.0 에서 listen 까지 하면 방화벽 허용 창이 뜰 수 있어 bind 만 해 봄(남이 쓰는 포트는 bind 에서 걸림)
 #[cfg(windows)]
 fn can_listen(host: &str, port: u16) -> bool {
     use windows_sys::Win32::Networking::WinSock::*;
@@ -373,8 +374,7 @@ fn can_listen(host: &str, port: u16) -> bool {
         addr.sin_family = AF_INET;
         addr.sin_port = port.to_be();
         addr.sin_addr.S_un.S_addr = u32::from_ne_bytes(ip.octets());
-        let ok = bind(s, &addr as *const SOCKADDR_IN as *const SOCKADDR, std::mem::size_of::<SOCKADDR_IN>() as i32) == 0
-            && listen(s, 1) == 0;
+        let ok = bind(s, &addr as *const SOCKADDR_IN as *const SOCKADDR, std::mem::size_of::<SOCKADDR_IN>() as i32) == 0;
         closesocket(s);
         WSACleanup();
         ok
