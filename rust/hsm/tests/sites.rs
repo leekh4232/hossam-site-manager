@@ -163,3 +163,28 @@ fn taken_inner_port_is_replaced() {
     opens();
     assert!(![first, second].contains(&inner_port(&e, "app")));
 }
+
+/// 느린 컴퓨터에서 Caddy 가 15초를 넘겨 떠도 사이트가 열림
+#[cfg(unix)]
+#[test]
+fn late_caddy_still_serves() {
+    use std::os::unix::fs::PermissionsExt;
+    let _one = alone();
+    let e = Env::new("late", true, json!({}));
+    let web = port();
+    e.put("web/index.html", "WEB");
+    e.hsm(&["manager", "start"]);
+    e.hsm(&["add", "web", "kind=static", &format!("dir={}", e.path("web")), &format!("port={web}")]);
+    until("사이트가 열림", || get(web, "/").0 == 200);
+    e.hsm(&["manager", "stop"]);
+
+    let exe = std::fs::read_dir(e.at("data/bin")).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains("caddy-")).unwrap();
+    let real = e.at("data/bin/real");
+    std::fs::rename(&exe, &real).unwrap();
+    std::fs::write(&exe, format!("#!/bin/sh\nsleep 20\nexec '{}' \"$@\"\n", real.display())).unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    e.hsm(&["manager", "start"]);
+    until("늦은 까닭이 보임", || site(&e, "web").to_string().contains("15초"));
+    until("늦게라도 열림", || get(web, "/").0 == 200);
+    assert!(!site(&e, "web").to_string().contains("15초"));
+}

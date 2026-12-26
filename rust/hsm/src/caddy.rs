@@ -140,7 +140,7 @@ pub fn wait_ready() -> Result<()> {
             return Ok(());
         }
         if Instant::now() > end {
-            crate::bail!("Caddy 가 15초 안에 뜨지 않음");
+            crate::bail!("Caddy 가 15초 안에 뜨지 않음. 뜨는 대로 사이트를 엶");
         }
         std::thread::sleep(Duration::from_millis(100));
     }

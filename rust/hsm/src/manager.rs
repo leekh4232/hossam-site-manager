@@ -713,21 +713,40 @@ pub fn call(name: &str, args: &Map<String, Value>) -> Result<Value> {
     modules.iter().find_map(|f| f(name, args)).unwrap_or_else(|| Err(HsmError(format!("없는 명령: {name}"))))
 }
 
-fn caddy_started(_pid: u32) {
-    let _g = lock();
-    M.caddy_ready.store(false, Ordering::SeqCst);
-    M.served.lock().unwrap().clear();
-    let r = caddy::wait_ready().and_then(|_| {
-        M.caddy_ready.store(true, Ordering::SeqCst);
-        apply(&sites(), false)
-    });
-    match r {
-        Ok(()) => *M.caddy_error.lock().unwrap() = None,
-        Err(e) => {
-            CADDY.log(&format!("[hsm] {e}"));
-            *M.caddy_error.lock().unwrap() = Some(e.0);
+fn caddy_started(pid: u32) {
+    {
+        let _g = lock();
+        M.caddy_ready.store(false, Ordering::SeqCst);
+        M.served.lock().unwrap().clear();
+        match caddy::wait_ready() {
+            Ok(()) => return serve(),
+            Err(e) => caddy_failed(e),
         }
     }
+    // 느린 컴퓨터에서 늦게 떠도 사이트를 엶. 기다리는 동안 다른 명령은 막지 않음
+    while CADDY.pid() == Some(pid) {
+        if caddy::wait_ready().is_ok() {
+            let _g = lock();
+            if CADDY.pid() == Some(pid) {
+                serve();
+            }
+            return;
+        }
+    }
+}
+
+/// 뜬 Caddy 에 사이트를 넘김
+fn serve() {
+    M.caddy_ready.store(true, Ordering::SeqCst);
+    match apply(&sites(), false) {
+        Ok(()) => *M.caddy_error.lock().unwrap() = None,
+        Err(e) => caddy_failed(e),
+    }
+}
+
+fn caddy_failed(e: HsmError) {
+    CADDY.log(&format!("[hsm] {e}"));
+    *M.caddy_error.lock().unwrap() = Some(e.0);
 }
 
 /// reload 를 켠 사이트의 코드가 바뀌면 다시 시작함. 저장이 이어지는 동안은 기다려 한 번만 다시 시작함
