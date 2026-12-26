@@ -25,6 +25,13 @@ struct Entry {
     ca: Option<String>,
 }
 
+impl Entry {
+    /// 이 항목의 인증서나 키 파일인지
+    fn has(&self, file: &str) -> bool {
+        same_file(file, &self.cert) || same_file(file, &self.key)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Store {
     cas: Vec<Entry>,
@@ -156,7 +163,7 @@ fn uses(v: &Value, e: &Entry, store: &Store) -> bool {
         let recorded = store.certs.iter().any(|c| c.ca.as_deref() == Some(&e.cert) && same_file(&c.cert, cert));
         recorded || matches!((load_cert(cert), load_cert(&e.cert)), (Ok(c), Ok(ca)) if tls::signed_by(&parse_cert(&c).unwrap(), &parse_cert(&ca).unwrap()))
     };
-    refs(v).any(|r| same_file(r, &e.cert) || same_file(r, &e.key))
+    refs(v).any(|r| e.has(r))
         || (e.ca.is_none() && [&v["tls"]["cert"], &v["cert"]].into_iter().filter_map(Value::as_str).any(signed))
 }
 
@@ -255,7 +262,7 @@ fn trash_files(files: &[&str]) -> Result<Vec<String>> {
     for f in files {
         match std::fs::symlink_metadata(f) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Ok(m) if !m.is_dir() => util::trash(Path::new(f))?,
+            Ok(m) if !m.is_dir() => crate::trash::trash(Path::new(f))?,
             _ => crate::bail!("파일이 아니라 옮기지 않음: {f}"),
         }
         moved.push(f.to_string());
@@ -372,7 +379,7 @@ fn op_cert_issue(args: &Map<String, Value>) -> Result<Value> {
         let (cert, key) = pair(&dir, name);
         let (cert, key) = (cert.to_string_lossy().into_owned(), key.to_string_lossy().into_owned());
         for e in store.cas.iter().chain(store.certs.iter().filter(|e| e.cert != cert)) {
-            if [&cert, &key].into_iter().any(|f| same_file(f, &e.cert) || same_file(f, &e.key)) {
+            if e.has(&cert) || e.has(&key) {
                 crate::bail!("목록의 다른 CA 나 인증서({})가 쓰는 파일이라 바꾸지 않음. 다른 이름이나 폴더를 씀", e.cert);
             }
         }
@@ -432,7 +439,7 @@ fn op_cert_forget(args: &Map<String, Value>) -> Result<Value> {
         }
         unset_https(&sites, &vhosts, used)?;
         // 목록의 다른 항목도 쓰는 파일은 남김
-        let shared = |f: &str| store.cas.iter().chain(&store.certs).any(|e| e.cert != cert && (same_file(f, &e.cert) || same_file(f, &e.key)));
+        let shared = |f: &str| store.cas.iter().chain(&store.certs).any(|e| e.cert != cert && e.has(f));
         let files: Vec<&str> = [entry.key.as_str(), entry.cert.as_str()].into_iter().filter(|f| !shared(f)).collect();
         trashed = trash_files(&files)?;
     }

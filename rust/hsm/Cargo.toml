@@ -46,7 +46,9 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_Com", "Win32_System_Registry", "Win32_Graphics_Gdi"] }
 # 주소 체계를 처리하는 앱이 있는지 묻는 WinRT API(Launcher). windows-sys 에는 WinRT 가 없음
-windows = { version = "0.101.0", default-features = false, features = ["std", "System"] }
+windows = { version = "0.101.0", default-features = false, features = ["std", "System", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem"] }
+# 휴지통(IFileOperation)의 알림을 받는 COM 개체를 만드는 매크로가 씀. windows 가 이미 끌어오는 크레이트
+windows-core = "0.101.0"
 
 # ---- 묶음 A 의 맥 기능: 자식 프로세스 그룹 끄기(killpg), 신호 처리
 [target.'cfg(unix)'.dependencies]

@@ -139,9 +139,9 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 | `rsa`(`pkcs1v15` 만), `p256`·`p384`(`ecdsa` 만), `ed25519-dalek`, `sha1`(기본 기능 모두 끔) | 인증서 서명 확인(RSA PKCS#1 v1.5 SHA-1·256·384·512, ECDSA P-256·P-384, Ed25519), Ed25519 개인 키에서 공개 키 계산(키 짝 확인). `issue.rs` 의 P-256 키 만들기와 CA 서명(RSA 는 `getrandom` 기능을 켜 서명할 때 난수를 섞음) | 순수 Rust 라 C 빌드가 없어 맥에서 Windows 용 `cargo check` 가 됨. 처음 고른 `ring` 은 C 코드를 빌드해 맥에서 Windows 용 확인이 `assert.h` 없음으로 멈췄음. 바꾼 뒤 실행 파일이 약 99KB 작아졌고 상주 메모리는 같음(쉴 때 돌지 않음). X.509·PEM 해석은 `tls.rs` 가 직접 함 |
 | `regex-lite` | 묶음 C: httpd.conf·php.ini 를 Python 과 같은 정규식으로 고침 | 유니코드 표 없는 작은 판. `\w`·`\s`·`\d` 가 ASCII 만 봄 |
 | `libc`(유닉스) | 프로세스 묶음 끝내기(`killpg`), 살아 있는지(`kill 0`), 신호 처리(`signal`, `pipe`) | 함수 선언만 있음 |
-| `objc2`, `objc2-foundation`, `objc2-app-kit`(맥) | 트레이, 데스크톱 앱 설치 확인(`NSWorkspace`) | 필요한 클래스만 기능으로 켬. 기본 기능은 꺼서 다른 프레임워크를 끌어오지 않음 |
+| `objc2`, `objc2-foundation`, `objc2-app-kit`(맥) | 트레이, 데스크톱 앱 설치 확인(`NSWorkspace`), 휴지통(`NSFileManager`) | 필요한 클래스만 기능으로 켬. 기본 기능은 꺼서 다른 프레임워크를 끌어오지 않음 |
 | `windows-sys`(Windows) | 트레이, 이후 Windows API | 함수 선언만 있는 얇은 바인딩 |
-| `windows`(Windows, 기본 기능 끔, `System` 만) | 데스크톱 앱 설치 확인(`Launcher.QueryUriSupportAsync`) | 일반 앱과 스토어(MSIX) 앱을 함께 살피는 WinRT API. `windows-sys` 에는 WinRT 가 없음 |
+| `windows`(Windows, 기본 기능 끔), `windows-core` | 데스크톱 앱 설치 확인(`Launcher.QueryUriSupportAsync`), 휴지통(`IFileOperation`) | 일반 앱과 스토어(MSIX) 앱을 함께 살피는 WinRT API. `windows-sys` 에는 WinRT 가 없음. 휴지통은 영구 삭제를 막을 COM 알림이 필요해 `windows-core` 의 `implement` 를 씀 |
 
 ### 쓰지 않는 것
 
@@ -210,12 +210,12 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 | `hsm manager stop` | `client.shut_down` | `client.rs` | 자동 시작을 잠시 멈추고 `/shutdown`, 25초 기다림 |
 | `hsm autostart on\|off` | `autostart.set_enabled` | `autostart.rs` | 출력 글은 Python 과 같게 |
 | `hsm help`·`-h`·`--help` | `cli._help` | `cli.rs` | 도움말 글은 Python 과 같게(`tools` 에서 만듦) |
-| `hsm <도구> 이름=값…` | `cli._site_command` | `cli.rs` + `tools.rs` | 아래 18개. 값은 JSON 으로 읽고 안 되면 글자. `dir` 은 절대 경로로 바꿈. `logs` 는 글만, 나머지는 들여쓰기 2칸 JSON. `state` 가 `error` 면 종료 코드 1 |
+| `hsm <도구> 이름=값…` | `cli._site_command` | `cli.rs` + `tools.rs` | 아래 26개. 값은 JSON 으로 읽고 안 되면 글자. `dir` 은 절대 경로로 바꿈. `logs` 는 글만, 나머지는 들여쓰기 2칸 JSON. `state` 가 `error` 면 종료 코드 1 |
 | `hsm php_extension … action=install` | `_follow_job` | `cli.rs` | `php_job` 을 1초마다 물어 끝나면 로그 출력 |
 
 ### 도구(`tools.py`, 명령과 MCP 가 함께 씀)
 
-이름, 설명, `inputSchema`, `annotations` 를 글자까지 같게 옮김(`tools.rs`). MCP 의 `tools/list` 가 그대로 내보냄.
+이름, 설명, `inputSchema`, `annotations` 를 글자까지 같게 옮김(`tools.rs`). 인증서 도구 8개(`certs` 부터)는 Rust 판에만 있음. MCP 의 `tools/list` 가 그대로 내보냄.
 
 | 도구 | 필수 인자 | 읽기 전용 | 처리 |
 |---|---|---|---|
@@ -235,9 +235,17 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 | `php_connect` | `module` | | `php.rs` |
 | `php_extension` | `name`, `action` | | `php.rs` |
 | `php_job` | - | 예 | `php.rs` |
+| `certs` | - | 예 | `certs.rs` |
+| `ca_create` | `name`, `dir` | | `certs.rs` |
+| `ca_add` | `cert`, `key` | | `certs.rs` |
+| `cert_issue` | `ca`, `name`, `dir`, `hosts` | | `certs.rs` |
+| `cert_apply` | `id`, `cert` | | `manager.rs` |
+| `share` | `id` | 예 | `manager.rs` |
+| `ca_trust` | `ca`, `on` | | `certs.rs`(destructive) |
+| `cert_forget` | `cert` | | `certs.rs`(destructive) |
 
 - 사이트를 켜는 명령(`add`, `update`, `start`, `restart`)은 부르는 쪽(`client.call`)이 45초까지 `installing`·`starting` 이 끝나길 기다림
-- MCP(`mcp.py`): `initialize`(protocolVersion 은 받은 값, 없으면 `2025-06-18`), `ping`, `tools/list`, `tools/call`. 알림(`id` 없음)에는 답하지 않음. 모르는 항목은 「받지 않는 항목」 오류, `logs` 가 비면 「(로그 없음)」. instructions 글은 Python 과 같게
+- MCP(`mcp.py`): `initialize`(protocolVersion 은 받은 값, 없으면 `2025-06-18`), `ping`, `tools/list`, `tools/call`. 알림(`id` 없음)에는 답하지 않음. 모르는 항목은 「받지 않는 항목」 오류, `logs` 가 비면 「(로그 없음)」. 요청은 온 차례대로 처리하되, 사용자를 기다리는 `ca_trust` 만 따로 돌려 다른 도구를 막지 않음
 
 ### 관리자 HTTP 규격(`server.py`, `client.py`, `manager.py`)
 
@@ -251,8 +259,8 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
   - 413: `{"error": "요청이 너무 큼"}`
   - 500: `{"error": "관리자 오류: …"}`
 - 연결을 못 하면(거절·시간 초과) 관리자가 꺼진 것으로 봄. 답이 JSON 이 아니면 「포트 N 를 다른 프로그램이 쓰고 있음」
-- 부르는 쪽 시간 제한: 연결 5초, 답 120초(아래 `host_add` 는 190초 이상)
-- 지금 있는 경로: 도구 18개와 같은 이름, 그리고 `get`(편집 화면용, `vars` 값까지), `share`(`{url, ca}`), `shutdown`(`{}` 로 답하고 끝남)
+- 부르는 쪽 시간 제한: 연결 5초, 답 120초(`ca_trust` 는 240초, 아래 `host_add` 는 190초 이상)
+- 지금 있는 경로: 도구 26개와 같은 이름, 그리고 `get`(편집 화면용, `vars` 값까지), `shutdown`(`{}` 로 답하고 끝남)
 
 ### 트레이(`gui.py` 의 `Window._fill_menu`, `_badge`, `_alert`, `_lost`)
 
@@ -325,10 +333,10 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 | 로그 창 | `logs` | `{id, kind, lines}` | `{id, kind, path, text}` |
 | 인증서 창 | `certs` | `{}` | `{cas, certs, hosts, range, maxDays}`. 키는 경로만 있고 내용은 없음 |
 | CA 만들기·가져오기 | `ca_create`·`ca_add` | `{name, dir}`·`{cert, key}` | `{cert}` 등 경로 |
-| 인증서 발급 | `cert_issue` | `{ca, name, dir, hosts, days}`. `hosts` 는 `192.168.0.1~254` 도 받음 | `{cert, key}` 경로 |
-| 목록에서 빼기 | `cert_forget` | `{cert}` | `{}` |
+| 인증서 발급 | `cert_issue` | `{ca, name, dir, hosts, days}`. `hosts` 는 `192.168.0.1~254` 도 받음. 창은 쓰지 않는 `replace`, `site`, `lan` 도 받음 | `{cert, key}` 경로, `site`(적용한 사이트 보기나 null), `trashed`(휴지통으로 옮긴 경로) |
+| 목록에서 빼기 | `cert_forget` | `{cert}`. 창은 쓰지 않는 `trash`, `force` 도 받음 | `{trashed, httpsOff}` |
 | 이 컴퓨터의 신뢰 등록·해제 | `ca_trust` | `{ca, on}`. 사용자가 운영체제 창에 답할 때까지 최대 180초 | `{trust: user, all, no 중 하나}` |
-| 사이트에 적용 | `cert_apply` | `{id, cert, lan}` | 사이트 보기 |
+| 사이트에 적용 | `cert_apply` | `{id, cert, lan}`. `cert` 가 null 이면 HTTPS 를 끔. `lan` 은 줄 때만 바꿈 | 사이트 보기 |
 | 공유(QR) | `share` | `{id}` | `{url, ca: null 또는 {url, sha256}}` |
 | Apache 창 | `apache`, `apache_control`, `apache_settings`, `apache_module`, `vhost`, `vhost_remove` | 도구와 같음 | 도구와 같음 |
 | PHP | `php_settings`, `php_connect`, `php_extension`, `php_job` | 도구와 같음 | 도구와 같음 |

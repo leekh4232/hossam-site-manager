@@ -250,40 +250,6 @@ pub fn run(cmd: &[&str], cwd: Option<&Path>, env: &[(&str, &str)], timeout: f64,
     (code, String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// 운영체제 휴지통으로 옮김. 옮기지 못하면 파일을 그대로 두고 오류를 냄
-pub fn trash(path: &Path) -> Result<()> {
-    move_to_trash(path).map_err(|why| HsmError(format!("휴지통으로 옮기지 못함: {}: {why}", path.display())))
-}
-
-#[cfg(target_os = "macos")]
-fn move_to_trash(path: &Path) -> std::result::Result<(), String> {
-    use objc2_foundation::{NSFileManager, NSString, NSURL};
-    objc2::rc::autoreleasepool(|_| {
-        let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
-        NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, None).map_err(|e| e.localizedDescription().to_string())
-    })
-}
-
-/// 휴지통에 넣을 수 없는 파일(네트워크 드라이브, 휴지통을 끈 드라이브)을 영구 삭제하지 않게 FOF_WANTNUKEWARNING 을 줌
-#[cfg(windows)]
-fn move_to_trash(path: &Path) -> std::result::Result<(), String> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::UI::Shell::{FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW};
-    // 경로 목록이라 끝에 0 이 둘 필요함
-    let from: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
-    let mut op: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
-    op.wFunc = FO_DELETE;
-    op.pFrom = from.as_ptr();
-    op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING) as u16;
-    let code = unsafe { SHFileOperationW(&mut op) };
-    if code != 0 || op.fAnyOperationsAborted != 0 || path.exists() { Err(format!("오류 {code:#x}")) } else { Ok(()) }
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn move_to_trash(_path: &Path) -> std::result::Result<(), String> {
-    Err("이 운영체제에서는 되지 않음".into())
-}
-
 pub fn powershell(script: &str) -> (i32, String) {
     let full = format!("[Console]::OutputEncoding = [Text.Encoding]::UTF8; {script}");
     run(&["powershell.exe", "-NoProfile", "-Command", &full], None, &[], 30.0, None)
@@ -551,28 +517,6 @@ mod tests {
         assert_eq!(run(&["cat"], None, &[], 5.0, Some("hi")), (0, "hi".to_string()));
         assert_eq!(run(&["sleep", "5"], None, &[], 0.2, None).0, 124);
         assert_eq!(run(&["/no/such/program"], None, &[], 1.0, None).0, 127);
-    }
-
-    /// 시험 파일(hsm-trash-*)은 휴지통에 남음
-    #[test]
-    fn trash_keeps_a_copy() {
-        #[cfg(windows)]
-        fn count() -> i64 {
-            use windows_sys::Win32::UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW};
-            let mut info: SHQUERYRBINFO = unsafe { std::mem::zeroed() };
-            info.cbSize = size_of::<SHQUERYRBINFO>() as u32;
-            unsafe { SHQueryRecycleBinW(std::ptr::null(), &mut info) };
-            info.i64NumItems
-        }
-        let path = std::env::temp_dir().join(format!("hsm-trash-{} 시험.txt", std::process::id()));
-        std::fs::write(&path, "x").unwrap();
-        #[cfg(windows)]
-        let before = count();
-        trash(&path).unwrap();
-        assert!(!path.exists());
-        #[cfg(windows)]
-        assert_eq!(count(), before + 1);
-        assert!(trash(&path).is_err());
     }
 
     #[test]

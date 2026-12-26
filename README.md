@@ -24,15 +24,16 @@
 
 ## AI로 쓰기
 
-Claude Code나 Codex에 말로 부탁하면 AI가 이 앱으로 사이트와 Apache, PHP 설정을 대신 다룹니다. 예를 들어 이렇게 부탁합니다.
+Claude Code나 Codex에 말로 부탁하면 AI가 이 앱으로 사이트와 Apache, PHP 설정을 대신 다룹니다. HTTPS 인증서도 만들기부터 치우기까지 모두 맡길 수 있습니다. 예를 들어 이렇게 부탁합니다.
 
 - 「이 폴더를 Flask 사이트로 등록하고 열어 줘」
 - 「shop.localhost 가상 호스트를 만들고 PHP 업로드 한도를 200MB로 올려 줘」
 - 「chat이 왜 멈췄는지 로그를 봐 줘」
+- 「CA를 만들고 localhost와 이 컴퓨터 IP가 든 인증서를 발급해 blog 사이트에 적용해 줘」
 
 ### 소통 방식
 
-- **MCP**: AI 프로그램이 다른 프로그램의 기능을 불러 쓰는 연결 규격입니다. 한 번 연결해 두면 Claude Code와 Codex가 `hsm mcp`로 이 앱의 도구 18개를 부르고 결과를 받습니다. 관리 창의 「MCP 등록」 버튼으로 연결합니다. 자세한 내용은 [AI 연결](#ai-연결)에 있습니다.
+- **MCP**: AI 프로그램이 다른 프로그램의 기능을 불러 쓰는 연결 규격입니다. 한 번 연결해 두면 Claude Code와 Codex가 `hsm mcp`로 이 앱의 도구 26개를 부르고 결과를 받습니다. 관리 창의 「MCP 등록」 버튼으로 연결합니다. 자세한 내용은 [AI 연결](#ai-연결)에 있습니다.
 - **명령줄**: AI가 터미널에서 `hsm` 명령을 실행해도 같은 일을 할 수 있습니다. 실행 방법은 [명령](#명령)에 있습니다.
 
 ### AI 사용량 비교
@@ -112,7 +113,35 @@ xattr -dr com.apple.quarantine "/Applications/Hossam Site Manager.app"
 
 - 사이트 목록에 인증서 만료일이 나옵니다. 만료까지 30일이 남지 않았거나, 다른 기기 접속을 켠 사이트의 인증서에 지금 IP가 없으면 알립니다.
 - 키 파일은 본인만 읽는 권한으로 만듭니다. QR 코드로 내려받는 것은 공개 CA 인증서뿐입니다. CA 키를 가진 사람은 이 CA를 신뢰하는 기기에서 아무 사이트로나 위장할 수 있으므로 다른 사람에게 넘기지 않습니다.
-- 같은 이름의 파일이 있으면 덮어쓰지 않습니다. 「목록에서 빼기」는 파일을 지우지 않습니다.
+- 관리 창은 같은 이름의 파일이 있으면 덮어쓰지 않습니다. 「목록에서 빼기」는 파일을 지우지 않습니다.
+
+### AI와 명령으로 인증서 다루기
+
+이 앱은 개인이 개발하고 시험할 때 쓰는 서버를 전제로 합니다. 실제 서비스 운영에는 쓰지 않습니다. 그래서 AI(MCP)와 명령줄에 인증서 작업을 모두 열어 두었고, 관리 창에서 다시 확인하거나 따로 허용하는 단계가 없습니다. 0.12.0부터 있습니다.
+
+| 도구 | 하는 일 | 항목(*는 필수) |
+| --- | --- | --- |
+| `certs` | CA와 인증서의 경로, 만료일, 신뢰 상태 보기 | 없음 |
+| `ca_create` | CA 만들기 | `name`*, `dir`* |
+| `ca_add` | 이미 있는 CA 가져오기 | `cert`*, `key`* |
+| `cert_issue` | 인증서 발급, 다시 발급, 바로 적용 | `ca`*, `name`*, `dir`*, `hosts`*, `days`, `replace`, `site`, `lan` |
+| `cert_apply` | 사이트에 적용. `cert`가 `null`이면 HTTPS 끄기 | `id`*, `cert`*, `lan` |
+| `share` | 다른 기기에서 여는 주소와 CA를 내려받는 주소(QR 코드 내용) 보기 | `id`* |
+| `ca_trust` | 이 컴퓨터의 신뢰 등록(`on=true`)과 해제(`on=false`) | `ca`*, `on`* |
+| `cert_forget` | 목록에서 빼기. `trash=true`면 파일도 휴지통으로 옮기기 | `cert`*, `trash`, `force` |
+
+```bash
+hsm ca_create name=my-ca dir=/Users/me/certs
+hsm cert_issue ca=/Users/me/certs/my-ca.crt name=local dir=/Users/me/certs 'hosts=["localhost","127.0.0.1","192.168.0.1~254"]' site=blog
+hsm ca_trust ca=/Users/me/certs/my-ca.crt on=true
+hsm cert_forget cert=/Users/me/certs/local.crt trash=true
+```
+
+- **다시 발급**: 같은 이름과 폴더에 `replace=true`를 주면 옛 파일을 휴지통으로 옮기고 새로 만듭니다. 그 인증서를 쓰던 사이트와 가상 호스트도 새 인증서로 바뀝니다. 주지 않으면 기존 파일을 그대로 두고 멈춥니다.
+- **치우기**: 사이트나 가상 호스트가 쓰는 인증서, 그 인증서를 서명한 CA는 쓰는 곳을 알려 주고 멈춥니다. `force=true`를 함께 주면 그곳의 HTTPS를 끄고 치웁니다. 가져온 CA를 치우면 원본 파일이 휴지통으로 갑니다. 목록에 있는 파일만 치웁니다.
+- **신뢰 등록과 해제**: 운영체제가 띄우는 암호나 확인 창에는 사용자가 직접 답해야 합니다. 최대 180초 기다리며, 그동안 AI는 다른 도구를 쓸 수 있습니다. 신뢰하는 CA를 치우려면 신뢰를 먼저 풉니다. `force=true`로 치우면 신뢰 등록이 남습니다.
+- **다른 기기 접속**: `lan`을 줄 때만 바뀝니다.
+- **키**: 응답과 로그에는 키 파일의 경로만 나오고 내용은 나오지 않습니다.
 
 ## Apache와 PHP
 
@@ -154,7 +183,7 @@ Apache는 Homebrew 위치에서 찾습니다. 다른 곳에 설치했으면 `con
 
 ## AI 연결
 
-관리 창 아래쪽의 「MCP 등록」을 누르고 등록할 프로그램을 골라 「등록」을 누릅니다. 사이트의 비밀번호 보호는 AI가 바꿀 수 없고 관리 창에서만 바꿉니다.
+관리 창 아래쪽의 「MCP 등록」을 누르고 등록할 프로그램을 골라 「등록」을 누릅니다. 사이트의 비밀번호 보호는 AI가 바꿀 수 없고 관리 창에서만 바꿉니다. HTTPS 인증서 작업은 [AI가 모두 할 수 있습니다](#ai와-명령으로-인증서-다루기).
 
 - 이 컴퓨터에 설치된 Claude Code와 Codex를 찾아 체크 상자로 보여 줍니다. 설치되어 있지 않은 프로그램은 흐리게 나오며, 설치한 뒤 창을 다시 열면 고를 수 있습니다.
 - 각 프로그램의 명령(`claude mcp add --scope user`, `codex mcp add`)으로 사용자 범위에 `hsm`이라는 이름으로 등록합니다. 설정 파일의 다른 항목은 건드리지 않습니다.
@@ -254,6 +283,8 @@ window/tools/package_mac.sh $HOME/Qt/6.12.1/macos "build/window/Hossam Site Mana
 ```bash
 cargo test --release --manifest-path rust/Cargo.toml
 ```
+
+인증서 도구는 `python3 rust/tests/certs_e2e.py rust/target/release/hsm`으로 확인합니다(맥). 임시 폴더에서 돌며, 치운 시험 파일은 휴지통에 남습니다.
 
 관리 창의 자동 시험을 돌리는 방법은 `window/README.md`의 「자동 시험」에 있습니다.
 

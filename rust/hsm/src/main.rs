@@ -24,6 +24,7 @@ mod single;
 mod sites;
 mod tls;
 mod tools;
+mod trash;
 mod tray;
 mod update;
 mod util;
