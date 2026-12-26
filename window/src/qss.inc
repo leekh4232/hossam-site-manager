@@ -22,8 +22,11 @@ QPushButton[primary="true"]:hover, QPushButton:default:hover {{ background: {acc
 QPushButton[primary="true"]:disabled, QPushButton:default:disabled {{
     background: {raised}; border-color: {border}; color: {muted}; }}
 QPushButton[danger="true"] {{ color: {danger}; border-color: {danger}; }}
+QPushButton:focus {{ border: 2px solid {accent}; padding: 5px 13px; }}
+QPushButton[primary="true"]:focus, QPushButton:default:focus {{ border-color: {text}; }}
 
-QCheckBox {{ spacing: 8px; }}
+QCheckBox {{ spacing: 8px; border: 1px solid transparent; border-radius: 4px; padding: 1px; }}
+QCheckBox:focus {{ border-color: {accent}; }}
 QCheckBox::indicator {{
     width: 15px; height: 15px; border: 1px solid {muted}; border-radius: 4px; background: {field}; }}
 QCheckBox::indicator:hover {{ border-color: {accent}; }}
@@ -47,6 +50,7 @@ QTabWidget::pane {{ border: none; }}
 QTabBar::tab {{ background: transparent; color: {muted}; padding: 8px 14px; border-bottom: 2px solid transparent; }}
 QTabBar::tab:hover {{ color: {text}; }}
 QTabBar::tab:selected {{ color: {text}; border-bottom: 2px solid {accent}; }}
+QTabBar::tab:selected:focus {{ background: {selection}; }}
 
 QProgressBar::chunk {{ background: {accent}; border-radius: 3px; }}
 

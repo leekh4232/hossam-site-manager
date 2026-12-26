@@ -4,8 +4,16 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileDialog>
+#include <QComboBox>
+#include <QEvent>
 #include <QIntValidator>
+#include <QMessageBox>
 #include <QMetaObject>
+#include <QPainter>
+#include <QPlainTextEdit>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QStyle>
 
 const QString TITLE = QStringLiteral("Hossam Site Manager");
 const QString VERSION = QStringLiteral(HSM_VERSION);
@@ -80,6 +88,77 @@ QLabel *colored(const QString &text, const QString &color) {
     w->setTextInteractionFlags(Qt::TextSelectableByMouse);
     w->setStyleSheet(QStringLiteral("color: %1;").arg(color));
     return w;
+}
+
+namespace {
+class Elided : public QLabel {
+public:
+    using QLabel::QLabel;
+    QSize minimumSizeHint() const override { return {fontMetrics().horizontalAdvance(QStringLiteral("가나다…")), QLabel::minimumSizeHint().height()}; }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        style()->drawItemText(&p, contentsRect(), int(alignment()), palette(), isEnabled(),
+                              fontMetrics().elidedText(text(), Qt::ElideRight, contentsRect().width()), foregroundRole());
+    }
+};
+
+class VerticalScroll : public QScrollArea {
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override {
+        if (o == widget() && (e->type() == QEvent::LayoutRequest || e->type() == QEvent::Show))
+            setMinimumWidth(widget()->minimumSizeHint().width() + verticalScrollBar()->sizeHint().width());
+        return QScrollArea::eventFilter(o, e);
+    }
+};
+}
+
+QLabel *elided(const QString &text, const QString &name) {
+    auto *w = new Elided(text);
+    w->setObjectName(name);
+    w->setTextFormat(Qt::PlainText);
+    w->setToolTip(escapeHtml(text));
+    return w;
+}
+
+QScrollArea *scrolled(QLayout *layout) {
+    auto *inner = new QWidget;
+    inner->setLayout(layout);
+    auto *area = new VerticalScroll;
+    area->setWidget(inner);
+    area->setWidgetResizable(true);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    return area;
+}
+
+const char *const NOT_INPUT = "notInput";
+
+QStringList typed(const QWidget *root) {
+    QStringList out;
+    for (const QWidget *w : root->findChildren<QWidget *>()) {
+        if (w->property(NOT_INPUT).toBool())
+            continue;
+        if (auto *e = qobject_cast<const QLineEdit *>(w))
+            out << e->text();
+        else if (auto *c = qobject_cast<const QCheckBox *>(w))
+            out << (c->isChecked() ? "1" : "0");
+        else if (auto *b = qobject_cast<const QComboBox *>(w))
+            out << b->currentText();
+        else if (auto *t = qobject_cast<const QPlainTextEdit *>(w))
+            out << t->toPlainText();
+    }
+    return out;
+}
+
+bool askDiscard(QWidget *parent) {
+    return QMessageBox::question(parent, QStringLiteral("저장하지 않고 닫기"), QStringLiteral("적은 내용을 저장하지 않았습니다.\n버리고 닫을까요?")) == QMessageBox::Yes;
+}
+
+void Form::reject() {
+    if (!before || typed(this) == *before || askDiscard(this))
+        QDialog::reject();
 }
 
 QString str(const QJsonValue &v) {

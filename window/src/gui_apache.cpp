@@ -6,6 +6,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFontDatabase>
+#include <QHash>
 #include <QGridLayout>
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -28,17 +29,6 @@ const QList<PhpField> SETTINGS = {
     {"display_errors", "화면에 오류 보이기", "On", true}, {"log_errors", "오류를 로그에 남기기", "On", true}};
 
 namespace {
-QScrollArea *scrolled(QVBoxLayout *layout) {
-    auto *inner = new QWidget;
-    inner->setLayout(layout);
-    auto *area = new QScrollArea;
-    area->setWidget(inner);
-    area->setWidgetResizable(true);
-    area->setFrameShape(QFrame::NoFrame);
-    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    return area;
-}
-
 QStringList strings(const QJsonValue &v) {
     QStringList out;
     for (const QJsonValue &x : v.toArray())
@@ -91,6 +81,29 @@ VhostDialog::VhostDialog(QWidget *parent, const std::optional<QJsonObject> &give
     lay->setContentsMargins(0, 0, 0, 0);
     lay->addWidget(scrolled(form));
     lay->addLayout(foot);
+    watchChanges();
+}
+
+// 이 컴퓨터로 열리지 않는 이름들을 어떻게 할지 알림
+static void tellHosts(QWidget *parent, const QStringList &names) {
+    QString text = QStringLiteral("%1 은(는) 이 컴퓨터가 모르는 이름이라 주소를 열 수 없습니다.\n").arg(names.join(", "));
+#ifdef Q_OS_WIN
+    auto *box = new QMessageBox(QMessageBox::Information, "hosts 파일",
+                                text + QStringLiteral("메모장을 관리자 권한으로 열고 C:\\Windows\\System32\\drivers\\etc\\hosts 파일의 끝에 아래 줄을 더해 저장해 주세요.\n\n127.0.0.1 %1").arg(names.join(" ")),
+                                QMessageBox::Ok, parent);
+    box->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->open();
+#else
+    text += "hosts 파일에 더해 이 컴퓨터로 열리게 할까요?\n관리자 비밀번호를 묻는 창이 뜹니다.";
+    if (QMessageBox::question(parent, "hosts 파일", text) != QMessageBox::Yes)
+        return;
+    auto *window = qobject_cast<Window *>(parent);
+    inBackground(parent, [names] { Backend::hostAdd(names); }, [] {}, [window](const QString &m) {
+        if (window)
+            window->say(m);
+    });
+#endif
 }
 
 QJsonObject VhostDialog::values() {
@@ -122,23 +135,19 @@ void VhostDialog::doSave() {
         if (vals.contains("cert") && !(truthy(vals["cert"]) && truthy(vals["key"])))
             throw HsmError("HTTPS 는 인증서와 키가 모두 필요함");
         Backend::post("vhost", vals);
-        return Backend::hostCheck(vals["name"].toString());
+        QStringList unknown;
+        for (const QString &host : QStringList(vals["name"].toString()) + strings(vals["aliases"])) {
+            // hosts 파일에는 *.이름 을 적을 수 없음
+            if (!host.startsWith('*') && !Backend::hostCheck(host))
+                unknown << host;
+        }
+        return unknown;
     };
-    auto done = [this, vals](bool opens) {
+    auto done = [this](const QStringList &unknown) {
+        QWidget *parent = parentWidget();
         accept();
-        QString host = vals["name"].toString();
-        QString t = QStringLiteral("%1 은(는) 이 컴퓨터가 모르는 이름입니다.\nhosts 파일에 더해 이 컴퓨터로 열리게 할까요?\n관리자 비밀번호를 묻는 창이 뜹니다.").arg(host);
-#ifdef Q_OS_WIN
-        Q_UNUSED(opens);
-        Q_UNUSED(t);
-#else
-        auto *window = qobject_cast<Window *>(parentWidget());
-        if (!opens && QMessageBox::question(parentWidget(), "hosts 파일", t) == QMessageBox::Yes)
-            inBackground(parentWidget(), [host] { Backend::hostAdd(host); }, [] {}, [window](const QString &m) {
-                if (window)
-                    window->say(m);
-            });
-#endif
+        if (!unknown.isEmpty())
+            tellHosts(parent, unknown);
     };
     inBackground(this, work, done, [this](const QString &m) { failed(m); });
 }
@@ -173,14 +182,27 @@ ApacheDialog::ApacheDialog(QWidget *parent) : Form(parent) {
     lay->addWidget(note);
     lay->addWidget(tabs, 1);
     foot = label("", "muted", true);
-    QHBoxLayout *f = row({foot, button("닫기", [this] { accept(); })});
+    QHBoxLayout *f = row({foot, button("닫기", [this] { reject(); })});
     f->setStretch(0, 1);
     lay->addLayout(f);
     timer = new QTimer(this);
     timer->setInterval(1000);
     connect(timer, &QTimer::timeout, this, [this] { poll(); });
     connect(this, &QDialog::finished, timer, &QTimer::stop);
+    pages = {{"서버 설정", &ApacheDialog::server, {}, {}, true}, {"모듈", &ApacheDialog::modules, {}, {}, false},
+             {"PHP 설정", &ApacheDialog::php, {}, {}, true}, {"PHP 확장", &ApacheDialog::extensions, {}, {}, false}};
     load();
+}
+
+void ApacheDialog::reject() {
+    for (int i = 0; i < tabs->count(); ++i) {
+        if (pages[i].edits && typed(tabs->widget(i)) != pages[i].before) {
+            if (askDiscard(this))
+                break;
+            return;
+        }
+    }
+    QDialog::reject();
 }
 
 void ApacheDialog::say(const QString &message) {
@@ -188,7 +210,7 @@ void ApacheDialog::say(const QString &message) {
     note->setVisible(!message.isEmpty());
 }
 
-void ApacheDialog::load() {
+void ApacheDialog::load(const QString &message) {
     bool needSchema = schema.isEmpty();
     using Loaded = std::pair<QJsonObject, QList<PhpField>>;
     inBackground(this, [needSchema]() -> Loaded {
@@ -202,10 +224,10 @@ void ApacheDialog::load() {
             }
         }
         return {d, s};
-    }, [this](const Loaded &l) {
+    }, [this, message](const Loaded &l) {
         if (!l.second.isEmpty())
             schema = l.second;
-        showData(l.first);
+        showData(l.first, message);
     }, [this](const QString &m) { done(m); });
 }
 
@@ -214,13 +236,19 @@ void ApacheDialog::doIt(const QString &name, const QJsonObject &args) {
     if (busy)
         return;
     busy = true;
+    pressed = focusWidget();
     tabs->setEnabled(false);
     for (const auto &c : controls)
         c.second->setEnabled(false);
     say();
+    // 실패해도 상태를 새로 읽음. 다시 시작하다 실패하면 Apache 가 꺼져 있음
     inBackground(this, [name, args] { return Backend::post(name, args); }, [this](const QJsonValue &) { load(); }, [this](const QString &m) {
-        done(m);
-        showData(data, m);
+        // 켜고 끄는 칸은 누른 대로 바뀌어 있으므로 실제 상태로 되돌림
+        for (Page &p : pages) {
+            if (!p.edits)
+                p.shown = QJsonValue();
+        }
+        load(m);
     });
 }
 
@@ -232,9 +260,8 @@ void ApacheDialog::done(const QString &message) {
 
 void ApacheDialog::showData(const QJsonObject &d, const QString &message) {
     done(message);
-    data = d;
+    tabs->setVisible(truthy(d.value("found")));
     if (!truthy(d.value("found"))) {
-        tabs->hide();
         for (const auto &c : controls)
             c.second->hide();
         state->setText("Apache 가 설치되어 있지 않습니다.");
@@ -253,33 +280,54 @@ void ApacheDialog::showData(const QJsonObject &d, const QString &message) {
     if (truthy(d["problem"]) && message.isEmpty())
         say(QStringLiteral("지금 설정 파일에 문제가 있습니다.\n%1").arg(d["problem"].toString()));
     foot->setText(QStringLiteral("바꾸기 전의 설정 파일은 %1 에 보관합니다.").arg(d["backup"].toString()));
-    int at = tabs->currentIndex(), scroll = scrollValue();
-    while (tabs->count()) {
-        QWidget *w = tabs->widget(0);
-        tabs->removeTab(0);
-        w->deleteLater();
+    const QJsonValue fresh[] = {
+        QJsonObject{{"settings", d["settings"]}, {"conf", d["conf"]}},
+        QJsonObject{{"modules", d["modules"]}},
+        QJsonObject{{"modules", p["modules"]}, {"module", p["module"]}, {"found", p["found"]}, {"problem", p["problem"]},
+                    {"ini", p["ini"]}, {"settings", p["settings"]}, {"writes", p["writes"]}},
+        QJsonObject{{"extensions", p["extensions"]}, {"found", p["found"]}, {"problem", p["problem"]}},
+    };
+    data = d;
+    for (int i = 0; i < pages.size(); ++i) {
+        if (pages[i].shown != fresh[i])
+            showPage(i, fresh[i]);
     }
-    using Make = void (ApacheDialog::*)(const QJsonObject &);
-    const std::pair<QString, Make> pages[] = {{"서버 설정", &ApacheDialog::server}, {"모듈", &ApacheDialog::modules},
-                                              {"PHP 설정", &ApacheDialog::php}, {"PHP 확장", &ApacheDialog::extensions}};
-    for (const auto &[title, make] : pages) {
-        form = new QVBoxLayout;
-        form->setContentsMargins(0, 12, 8, 8);
-        form->setSpacing(10);
-        (this->*make)(d);
-        form->addStretch();
-        tabs->addTab(scrolled(form), title);
-    }
-    tabs->setCurrentIndex(qMax(at, 0));
-    QTimer::singleShot(0, this, [this, scroll] {
-        if (auto *w = qobject_cast<QScrollArea *>(tabs->currentWidget()))
-            w->verticalScrollBar()->setValue(scroll);
-    });
+    showJob(p["job"].toObject());
+    if (p["job"].toObject()["running"].toBool())
+        timer->start();
+    if (pressed)
+        pressed->setFocus();
 }
 
-int ApacheDialog::scrollValue() const {
-    auto *w = qobject_cast<QScrollArea *>(tabs->currentWidget());
-    return w ? w->verticalScrollBar()->value() : 0;
+void ApacheDialog::showPage(int i, const QJsonValue &fresh) {
+    // 탭 하나를 새로 만듦. 밀어 둔 자리와 찾기·확장 이름 칸에 적던 글은 이어 줌
+    int at = tabs->currentIndex(), scroll = 0;
+    QHash<QString, QString> kept;
+    if (tabs->count() > i) {
+        auto *old = static_cast<QScrollArea *>(tabs->widget(i));
+        scroll = old->verticalScrollBar()->value();
+        for (QLineEdit *w : old->findChildren<QLineEdit *>()) {
+            if (w->property(NOT_INPUT).toBool())
+                kept[w->accessibleName()] = w->text();
+        }
+        tabs->removeTab(i);
+        old->deleteLater();
+    }
+    form = new QVBoxLayout;
+    form->setContentsMargins(0, 12, 8, 8);
+    form->setSpacing(10);
+    (this->*pages[i].make)(data);
+    form->addStretch();
+    QScrollArea *page = scrolled(form);
+    for (QLineEdit *w : page->findChildren<QLineEdit *>()) {
+        if (kept.contains(w->accessibleName()))
+            w->setText(kept[w->accessibleName()]);
+    }
+    tabs->insertTab(i, page, pages[i].title);
+    tabs->setCurrentIndex(qMax(at, 0));
+    pages[i].shown = fresh;
+    pages[i].before = typed(page);
+    QTimer::singleShot(0, page, [page, scroll] { page->verticalScrollBar()->setValue(scroll); });
 }
 
 // ---- 서버 설정, 모듈
@@ -325,6 +373,7 @@ void ApacheDialog::switches(const QList<std::tuple<QString, bool, std::function<
     auto *find = new QLineEdit;
     find->setPlaceholderText("찾기");
     find->setAccessibleName("찾기");
+    find->setProperty(NOT_INPUT, true);
     form->addWidget(find);
     auto *grid = new QGridLayout;
     QList<QCheckBox *> boxes;
@@ -442,6 +491,8 @@ void ApacheDialog::extensions(const QJsonObject &d) {
     }
     pick->setCurrentIndex(-1);
     pick->lineEdit()->setPlaceholderText("설치할 확장 이름. 예: redis");
+    pick->lineEdit()->setAccessibleName("설치할 확장 이름");
+    pick->lineEdit()->setProperty(NOT_INPUT, true);
 
     auto install = [this, pick] {
         QString name = pick->currentText().split(QStringLiteral("·")).first().trimmed();
@@ -456,9 +507,6 @@ void ApacheDialog::extensions(const QJsonObject &d) {
     log->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     log->setFixedHeight(170);
     form->addWidget(log);
-    job(p["job"].toObject());
-    if (p["job"].toObject()["running"].toBool())
-        timer->start();
     QStringList builtin;
     for (const QJsonValue &v : p["extensions"].toArray()) {
         QJsonObject x = v.toObject();
@@ -484,7 +532,9 @@ void ApacheDialog::uninstall(const QString &name) {
         doIt("php_extension", {{"name", name}, {"action", "uninstall"}});
 }
 
-void ApacheDialog::job(const QJsonObject &j) {
+void ApacheDialog::showJob(const QJsonObject &j) {
+    if (!log)
+        return;
     log->setVisible(truthy(j["name"]));
     if (log->toPlainText() != j["log"].toString()) {
         log->setPlainText(j["log"].toString());
@@ -496,7 +546,7 @@ void ApacheDialog::poll() {
     // 설치가 끝날 때까지 나오는 글을 이어서 보여 줌
     inBackground(this, [] { return Backend::post("php_job").toObject(); }, [this](const QJsonObject &j) {
         if (j["running"].toBool())
-            return job(j);
+            return showJob(j);
         if (timer->isActive()) {
             timer->stop();
             load();

@@ -174,7 +174,8 @@ QJsonValue Backend::post(const QString &name, const QJsonObject &args, int timeo
     QElapsedTimer t;
     t.start();
     const qint64 limit = qint64(timeout) * 1000;
-    while (t.elapsed() < limit) {
+    bool ended = false;
+    while (!ended && t.elapsed() < limit) {
         if (sock.bytesAvailable())
             raw += sock.readAll();
         int end = raw.indexOf("\r\n\r\n");
@@ -184,14 +185,16 @@ QJsonValue Backend::post(const QString &name, const QJsonObject &args, int timeo
             if (at >= 0) {
                 int lineEnd = head.indexOf("\r\n", at);
                 qint64 size = head.mid(at + 15, (lineEnd < 0 ? head.size() : lineEnd) - at - 15).trimmed().toLongLong();
-                if (raw.size() - end - 4 >= size)
-                    break;
+                ended = raw.size() - end - 4 >= size;
             }
         }
         if (sock.state() != QAbstractSocket::ConnectedState && !sock.bytesAvailable())
-            break;
-        sock.waitForReadyRead(int(qMax<qint64>(1, qMin<qint64>(limit - t.elapsed(), 1000))));
+            ended = true;
+        if (!ended)
+            sock.waitForReadyRead(int(qMax<qint64>(1, qMin<qint64>(limit - t.elapsed(), 1000))));
     }
+    if (!ended)  // 꺼진 것이 아니라 오래 걸리는 것임. 꺼졌다고 하면 다시 켜거나 거듭 누르게 됨
+        throw HsmError(QStringLiteral("관리자가 %1초 안에 답하지 않았습니다. 하던 일은 계속되고 있을 수 있으니 잠시 뒤 상태를 다시 확인해 주세요.").arg(timeout));
     raw += sock.readAll();
     int end = raw.indexOf("\r\n\r\n");
     if (end < 0 || !raw.startsWith("HTTP/"))
@@ -203,6 +206,9 @@ QJsonValue Backend::post(const QString &name, const QJsonObject &args, int timeo
     if (error.error != QJsonParseError::NoError)
         throw HsmError(QStringLiteral("포트 %1 를 다른 프로그램이 쓰고 있음").arg(port()));
     QJsonValue value = doc.isArray() ? QJsonValue(doc.array()) : QJsonValue(doc.object());
+    if (status == 401)
+        throw HsmError(QStringLiteral("포트 %1 을(를) 다른 사용자나 다른 데이터 폴더의 관리자가 쓰고 있습니다. %2 에 {\"port\": %3} 처럼 다른 포트를 적고 앱을 다시 열어 주세요.")
+                           .arg(port()).arg(QDir::toNativeSeparators(dataDir() + "/config.json")).arg(port() < 65000 ? port() + 10 : 4480));
     if (status != 200)
         throw HsmError(doc.object().value("error").toString());
     if (name == "get" && value.isObject()) {
@@ -269,8 +275,8 @@ bool Backend::hostCheck(const QString &name) {
     return post("host_check", {{"name", name}}).toObject().value("opens").toBool();
 }
 
-void Backend::hostAdd(const QString &name) {
-    post("host_add", {{"name", name}}, 190);
+void Backend::hostAdd(const QStringList &names) {
+    post("host_add", {{"names", QJsonArray::fromStringList(names)}}, 190);
 }
 
 QList<PhpField> Backend::phpSchema() {

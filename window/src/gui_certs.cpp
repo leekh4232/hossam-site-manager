@@ -75,6 +75,7 @@ public:
         save = button(action, [this] { send(); }, "primary");
         save->setDefault(true);
         form->addLayout(row({button("취소", [this] { reject(); }), save}, 0));
+        watchChanges();
     }
 
 protected:
@@ -190,13 +191,8 @@ CertsDialog::CertsDialog(QWidget *parent) : Form(parent) {
     box->addLayout(row({qr, label()}, 1));
     form->addStretch();
 
-    inner = new QWidget;
-    inner->setLayout(form);
-    auto *scroll = new QScrollArea;
-    scroll->setWidget(inner);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    QScrollArea *scroll = scrolled(form);
+    inner = scroll->widget();
     note = colored("", GRAY);
     auto *foot = new QHBoxLayout;
     foot->setContentsMargins(24, 8, 24, 18);

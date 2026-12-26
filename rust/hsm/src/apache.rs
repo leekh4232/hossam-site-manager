@@ -1465,14 +1465,14 @@ pub fn opens_here(name: &str) -> bool {
 }
 
 /// hosts 파일에 이름을 더함. 맥이 관리자 비밀번호를 묻고, 비밀번호는 우리에게 오지 않음
-pub fn add_host(name: &str) -> Result<()> {
+pub fn add_hosts(names: &[String]) -> Result<()> {
     if WIN {
         crate::bail!("윈도우에서는 hosts 파일에 직접 적어야 함");
     }
-    if !host_ok(name) {
-        crate::bail!("hosts 에 쓸 수 없는 이름: {name}");
+    if let Some(bad) = names.iter().find(|n| !host_ok(n) || n.starts_with('*')) {
+        crate::bail!("hosts 에 쓸 수 없는 이름: {bad}");
     }
-    let script = add_host_script(name);
+    let script = add_host_script(&names.join(" "));
     let (code, out) = util::run(&["osascript", "-e", &script], None, &[], 180.0, None);
     if code != 0 {
         if out.contains("-128") {
@@ -1483,8 +1483,8 @@ pub fn add_host(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn add_host_script(name: &str) -> String {
-    format!(r#"do shell script "printf '\\n127.0.0.1 {name}\\n' >> /etc/hosts" with administrator privileges"#)
+fn add_host_script(names: &str) -> String {
+    format!(r#"do shell script "printf '\\n127.0.0.1 {names}\\n' >> /etc/hosts" with administrator privileges"#)
 }
 
 fn host_name(args: &Map<String, Value>) -> Result<String> {
@@ -1505,7 +1505,12 @@ pub fn call(name: &str, args: &Map<String, Value>) -> Option<Result<Value>> {
         "vhost" => op_vhost(args),
         "vhost_remove" => op_vhost_remove(args),
         "host_check" => host_name(args).map(|n| json!({"opens": opens_here(&n)})),
-        "host_add" => host_name(args).and_then(|n| add_host(&n)).map(|_| json!({})),
+        "host_add" => match args.get("names").and_then(Value::as_array) {
+            Some(a) if !a.is_empty() => Ok(a.iter().map(|n| n.as_str().unwrap_or("").to_string()).collect()),
+            _ => host_name(args).map(|n| vec![n]),
+        }
+        .and_then(|n: Vec<String>| add_hosts(&n))
+        .map(|_| json!({})),
         _ => return None,
     })
 }

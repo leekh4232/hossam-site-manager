@@ -1,7 +1,7 @@
 //! 빌드한 hsm 을 임시 데이터 폴더와 다른 포트로 띄워 봄. 실제 데이터, 자동 시작 등록(맥), hosts 파일은 건드리지 않음.
 //! 다른 판으로 돌려 볼 때는 HSM_TEST_EXE 에 실행 파일을 적음.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
@@ -116,7 +116,7 @@ fn failed_autostart_keeps_manager() {
 }
 
 #[cfg(target_os = "macos")]
-fn files(dir: &Path) -> usize {
+fn files(dir: &std::path::Path) -> usize {
     std::fs::read_dir(dir).unwrap().count()
 }
 

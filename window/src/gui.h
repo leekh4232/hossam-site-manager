@@ -6,6 +6,7 @@
 
 #include <QFrame>
 #include <QMainWindow>
+#include <atomic>
 #include <memory>
 #include <optional>
 
@@ -106,26 +107,35 @@ private:
     Release release;
     QString target;
     QTimer *poller;
-    bool cancelled = false, polling = false;
+    std::shared_ptr<std::atomic_bool> stop = std::make_shared<std::atomic_bool>(false);  // 취소함. 뒤에서 도는 일도 봄
+    bool asked = false;       // hsm 에 받기를 시킴
+    bool installing = false;  // 프로그램을 바꾸는 중. 이때 닫으면 보조 스크립트가 이 창이 끝나길 기다리다 포기함
+    bool polling = false;
 };
 
 // ---- 사이트 목록
 
 class Window;
 
-class SiteCard : public QFrame {
+// 목록의 칸 하나. objectName 은 모양(qss.inc)에 쓰므로 key 로 구분함
+class Card : public QFrame {
+    Q_OBJECT
+public:
+    QString key;
+    QList<QPushButton *> actions;  // 일을 시키는 단추. 그동안 꺼 둠
+};
+
+class SiteCard : public Card {
     Q_OBJECT
 public:
     SiteCard(Window *window, const QJsonObject &s);
-    QList<QPushButton *> actions;
 };
 
 // Apache 의 가상 호스트. 사이트와 같은 모양으로 목록에 나옴
-class VhostCard : public QFrame {
+class VhostCard : public Card {
     Q_OBJECT
 public:
     VhostCard(Window *window, const QJsonObject &v, bool on);
-    QList<QPushButton *> actions;
 };
 
 class Window : public QMainWindow {
@@ -173,6 +183,15 @@ private:
     void shutDown();
 
     void setVersion(const QString &v);
+    // 목록의 단추 하나. 목록을 새로 그린 뒤 같은 자리에 초점을 돌려줌
+    struct Spot {
+        QString card, button;
+    };
+    std::optional<Spot> focused() const;
+    void restoreFocus(const Spot &spot);
+    void lockActions();
+    int acting = 0;                // 답을 기다리는 시작·중지·재시작의 수
+    std::optional<Spot> pressed;   // 그 일을 시킨 단추
 
     QString version = VERSION;
     std::optional<QJsonArray> shown;

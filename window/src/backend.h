@@ -79,7 +79,7 @@ public:
     static void fixWithClaude(const QString &dir, const QString &id);    // open_claude. 터미널의 claude 에 고쳐 달라고 함
     static QJsonObject detect(const QString &path);  // detect. 이미 쓰는 이름은 hsm 이 앎
     static bool hostCheck(const QString &name);       // host_check
-    static void hostAdd(const QString &name);         // host_add. 관리자 비밀번호를 묻는 동안 기다림
+    static void hostAdd(const QStringList &names);    // host_add. 관리자 비밀번호를 묻는 동안 기다림
     static QList<PhpField> phpSchema();               // php_schema
     // 소스로 실행 중이면 없음. mcp_targets 가 답하기 전에 창에 먼저 보일 값
     static std::optional<QStringList> mcpCommand();

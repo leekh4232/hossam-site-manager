@@ -165,19 +165,17 @@ EditDialog::EditDialog(QWidget *parent, const std::optional<QJsonObject> &site, 
     QHBoxLayout *foot = row({remove, button("취소", [this] { reject(); }), save}, 1);
     foot->setContentsMargins(24, 8, 24, 18);
 
-    auto *inner = new QWidget;
-    inner->setLayout(form);
-    scroll = new QScrollArea;
-    scroll->setWidget(inner);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll = scrolled(form);
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 0);
     lay->addWidget(scroll);
     lay->addLayout(foot);
     sync();
     resize(620, 600);
+    // 발급한 인증서 목록은 나중에 채워지고, 고르면 아래 칸들이 바뀜
+    for (QWidget *w : {static_cast<QWidget *>(issued), static_cast<QWidget *>(more)})
+        w->setProperty(NOT_INPUT, true);
+    watchChanges();
 }
 
 void EditDialog::sync() {
@@ -496,7 +494,12 @@ UpdateDialog::UpdateDialog(QWidget *parent, const Release &release, const QStrin
 
 QString UpdateDialog::how() const {
     if (!target.isEmpty() && !release.url.isEmpty())
-        return "새 버전을 받은 뒤 프로그램을 바꾸고 다시 엽니다. 그동안 사이트가 몇 초에서 몇십 초 끊깁니다.";
+        return "새 버전을 받은 뒤 프로그램을 바꾸고 다시 엽니다. 그동안 사이트가 몇 초에서 몇십 초 끊깁니다.\n"
+               "이 앱의 MCP에 연결된 Claude Code·Codex는 연결이 끊기므로 업데이트한 뒤 다시 열어 주세요.";
+    // rust/hsm/src/update.rs 의 by_scoop 과 같은 기준
+    if (QCoreApplication::applicationDirPath().contains("/scoop/apps/", Qt::CaseInsensitive))
+        return "Scoop으로 설치하셨으므로 Scoop으로 업데이트해 주세요. 앱을 「모두 끄고 닫기」로 끝낸 뒤 터미널에서 "
+               "scoop update 와 scoop update hossam-site-manager 를 차례로 실행합니다.";
     if (!Backend::frozen())
         return "소스로 실행 중이라 자동으로 바꾸지 않습니다. 저장소를 pull 해서 올려 주세요.";
     if (release.url.isEmpty())
@@ -517,9 +520,11 @@ void UpdateDialog::doSkip() {
 }
 
 void UpdateDialog::reject() {
-    cancelled = true;
-    if (poller->isActive()) {  // 받는 중이면 hsm 에 그만두라고 함
-        poller->stop();
+    if (installing)
+        return;
+    *stop = true;
+    poller->stop();
+    if (asked) {  // 받는 중이면 hsm 에 그만두라고 함
         inBackground(qApp, [] { Backend::updateCancel(); }, [] {}, [](const QString &) {});
     }
     QDialog::reject();
@@ -532,7 +537,12 @@ void UpdateDialog::start() {
     bar->setVisible(true);
     note->setText("새 버전을 받는 중");
     QString version = release.version;
-    inBackground(this, [version] { Backend::updateDownload(version); }, [this] { poller->start(); }, [this](const QString &m) { failed(m); });
+    asked = true;
+    inBackground(this, [version, stop = stop] {
+        Backend::updateDownload(version);
+        if (*stop)  // 취소가 받기 시작보다 먼저 닿았음
+            Backend::updateCancel();
+    }, [this] { poller->start(); }, [this](const QString &m) { failed(m); });
 }
 
 void UpdateDialog::poll() {
@@ -542,7 +552,7 @@ void UpdateDialog::poll() {
     polling = true;
     inBackground(this, [] { return Backend::updateJob(); }, [this](const UpdateJob &j) {
         polling = false;
-        if (cancelled || !poller->isActive())
+        if (*stop || !poller->isActive())
             return;
         bar->setValue(j.percent);
         if (j.running)
@@ -560,8 +570,10 @@ void UpdateDialog::poll() {
 }
 
 void UpdateDialog::downloaded(const QString &path) {
-    if (cancelled)
+    if (*stop)
         return;
+    installing = true;
+    asked = false;
     later->setEnabled(false);
     note->setText("사이트를 멈추고 프로그램을 바꾸는 중");
     // 관리자도 같은 프로그램이라 hsm 이 스스로 끝나고, 보조 스크립트가 관리자와 이 창이 끝나길 기다려 바꾼 뒤 다시 엶
@@ -569,13 +581,15 @@ void UpdateDialog::downloaded(const QString &path) {
 }
 
 void UpdateDialog::installFailed(const QString &message) {
+    installing = false;
     inBackground(qApp, [] { Backend::startUp(); }, [] {}, [](const QString &) {});
     failed(message);
 }
 
 void UpdateDialog::failed(const QString &message) {
-    if (cancelled)
+    if (*stop)
         return;
+    asked = false;
     for (QPushButton *w : {go, skip, later})
         w->setEnabled(true);
     later->setText("나중에");
@@ -587,7 +601,13 @@ void UpdateDialog::failed(const QString &message) {
 
 // 카드의 주소 링크. 보이는 글의 // 뒤에 줄바꿈을 막는 글자(U+2060)를 넣어 http:// 만 앞줄에 남지 않게 함
 static QString siteLink(const QString &url) {
-    return QStringLiteral("<a href=\"%1\">%2</a>").arg(escapeHtml(url), escapeHtml(rstrip(url, '/')).replace("//", QStringLiteral("//\u2060")));
+    QString shown = rstrip(url, '/');
+    // 긴 주소는 아무 데서나 줄을 바꿀 수 있게 함(U+200B). 바꾸지 못하면 단추를 창 밖으로 밀어냄
+    if (shown.size() > 40) {
+        for (int i = shown.size() - 1; i > 8; --i)
+            shown.insert(i, QChar(0x200B));
+    }
+    return QStringLiteral("<a href=\"%1\">%2</a>").arg(escapeHtml(url), escapeHtml(shown).replace("//", QStringLiteral("//\u2060")));
 }
 
 // 카드의 정보 줄. 줄이 길면 · 뒤에서 바뀜
@@ -597,6 +617,7 @@ static QString infoLine(const QStringList &parts) {
 
 SiteCard::SiteCard(Window *window, const QJsonObject &s) {
     setObjectName("card");
+    key = "site " + s["id"].toString();
     QString st = s["state"].toString();
     bool on = st != "stopped";
     auto [text, color] = stateOf(st);
@@ -654,6 +675,7 @@ SiteCard::SiteCard(Window *window, const QJsonObject &s) {
 
 VhostCard::VhostCard(Window *window, const QJsonObject &v, bool on) {
     setObjectName("card");
+    key = "vhost " + v["id"].toString() + v["name"].toString() + str(v["port"]);
     QLabel *state = label(on ? "● 실행 중" : "● 중지됨");
     state->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;").arg(on ? GREEN : GRAY));
     QStringList parts{"Apache 가상 호스트", on ? siteLink(v["url"].toString())
@@ -673,7 +695,7 @@ VhostCard::VhostCard(Window *window, const QJsonObject &v, bool on) {
     lay->setVerticalSpacing(6);
     lay->setColumnStretch(0, 1);
     QString name = truthy(v["name"]) ? v["name"].toString() : QStringLiteral("(이름 없음)");
-    lay->addLayout(row({label(escapeHtml(name), "name"), state, label()}, 2), 0, 0);
+    lay->addLayout(row({elided(name, "name"), state, label()}, 2), 0, 0);
     QList<QWidget *> top;
     for (QPushButton *b : actions)
         top << b;
@@ -845,6 +867,11 @@ void Window::showSites(const QJsonArray &sites, const QJsonValue &newHosts) {
     QJsonValue h = newHosts.isObject() ? newHosts : QJsonValue();
     if (shown && sites == *shown && h == hosts)
         return;
+    std::optional<Spot> spot = focused();
+    if (spot && pressed)  // 누른 단추를 꺼 두어 초점이 옆으로 밀려나 있음
+        spot = pressed;
+    if (!acting)
+        pressed.reset();
     shown = sites;
     hosts = h;
     QJsonObject ho = h.toObject();
@@ -867,6 +894,42 @@ void Window::showSites(const QJsonArray &sites, const QJsonValue &newHosts) {
         list->addWidget(empty);
     }
     list->addStretch();
+    if (acting)
+        lockActions();
+    if (spot)
+        restoreFocus(*spot);
+}
+
+std::optional<Window::Spot> Window::focused() const {
+    auto *b = qobject_cast<QPushButton *>(focusWidget());
+    auto *card = b ? qobject_cast<Card *>(b->parentWidget()) : nullptr;
+    return card ? std::optional(Spot{card->key, b->text()}) : std::nullopt;
+}
+
+void Window::restoreFocus(const Spot &spot) {
+    for (int i = 0; i < list->count(); ++i) {
+        auto *card = qobject_cast<Card *>(list->itemAt(i)->widget());
+        if (!card || card->key != spot.card)
+            continue;
+        QPushButton *to = nullptr;
+        for (QPushButton *b : card->findChildren<QPushButton *>()) {
+            // 「중지」를 누르면 「시작」으로 바뀌므로, 같은 단추가 없으면 칸의 첫 단추
+            if (b->isEnabled() && (!to || b->text() == spot.button))
+                to = b;
+        }
+        if (to)
+            to->setFocus();
+        return;
+    }
+}
+
+void Window::lockActions() {
+    for (int i = 0; i < list->count(); ++i) {
+        if (auto *card = qobject_cast<Card *>(list->itemAt(i)->widget())) {
+            for (QPushButton *b : card->actions)
+                b->setEnabled(false);
+        }
+    }
 }
 
 std::function<void()> Window::opener(std::function<void()> work) {
@@ -929,16 +992,13 @@ void Window::act(const QString &name, const QJsonObject &s) {
 }
 
 void Window::request(const QString &name, const QJsonObject &args) {
-    // 같은 단추를 거듭 누르지 못하게 하고, 끝나면 목록을 새로 그려 되살림
-    for (SiteCard *card : findChildren<SiteCard *>()) {
-        for (QPushButton *b : card->actions)
-            b->setEnabled(false);
-    }
-    for (VhostCard *card : findChildren<VhostCard *>()) {
-        for (QPushButton *b : card->actions)
-            b->setEnabled(false);
-    }
+    // 같은 단추를 거듭 누르지 못하게 하고, 끝나면 목록을 새로 그려 되살림. 그 사이 목록이 바뀌어 새로 그려도 꺼 둠
+    if (!acting)
+        pressed = focused();
+    ++acting;
+    lockActions();
     auto done = [this](const QString &message) {
+        --acting;
         say(message);
         shown.reset();
         refresh();

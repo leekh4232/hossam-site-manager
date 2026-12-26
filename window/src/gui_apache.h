@@ -36,8 +36,9 @@ private:
 class ApacheDialog : public Form {
 public:
     explicit ApacheDialog(QWidget *parent);
+    void reject() override;
     void say(const QString &message = QString());
-    void load();
+    void load(const QString &message = QString());  // message: 읽은 뒤 보일 오류
     void showData(const QJsonObject &d, const QString &message = QString());
 
     QTabWidget *tabs;
@@ -45,7 +46,15 @@ public:
 private:
     void doIt(const QString &name, const QJsonObject &args);
     void done(const QString &message);
-    int scrollValue() const;
+    struct Page {
+        QString title;
+        void (ApacheDialog::*make)(const QJsonObject &);
+        QJsonValue shown;       // 이 탭이 보이는 내용. 바뀌었을 때만 탭을 다시 만들어 적던 값을 지킴
+        QStringList before;     // 만들었을 때 칸에 든 값
+        bool edits;             // 저장 단추를 눌러야 적용되는 칸이 있음
+    };
+    void showPage(int i, const QJsonValue &fresh);
+    void showJob(const QJsonObject &job);
     void server(const QJsonObject &d);
     void switches(const QList<std::tuple<QString, bool, std::function<void(bool)>>> &items, int columns);
     void modules(const QJsonObject &d);
@@ -53,7 +62,6 @@ private:
     void php(const QJsonObject &d);
     void extensions(const QJsonObject &d);
     void uninstall(const QString &name);
-    void job(const QJsonObject &j);
     void poll();
 
     QJsonObject data;
@@ -61,6 +69,8 @@ private:
     bool busy = false;
     QLabel *state, *note, *foot;
     QList<QPair<QString, QPushButton *>> controls;
-    QPlainTextEdit *log = nullptr;
+    QList<Page> pages;
+    QPointer<QPlainTextEdit> log;   // 확장 탭을 다시 만들면 바뀜
+    QPointer<QWidget> pressed;      // 바꾸는 동안 탭이 꺼져 초점을 잃으므로 끝나면 돌려줌
     QTimer *timer;
 };

@@ -13,10 +13,12 @@
 #include <QThreadPool>
 #include <QVBoxLayout>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 #include <type_traits>
 
 class QCheckBox;
+class QScrollArea;
 
 extern const QString TITLE;
 extern const QString VERSION;  // hsm/__init__.py 의 버전
@@ -75,6 +77,15 @@ QPushButton *button(const QString &text, std::function<void()> slot, const QStri
 // stretch 번째 자리 앞을 빈칸으로 밀어냄. -1 이면 밀지 않음
 QHBoxLayout *row(const QList<QWidget *> &widgets, int stretch = -1);
 QLabel *colored(const QString &text, const QString &color);
+// 자리가 모자라면 줄임표로 줄이는 한 줄 글. 전체는 도움말로 보임
+QLabel *elided(const QString &text, const QString &name);
+// 세로로만 미는 자리. 내용의 최소 폭보다 좁아지지 않아 오른쪽이 잘리지 않음
+QScrollArea *scrolled(QLayout *layout);
+// 입력 칸에 적힌 값 모두. 바뀌었는지 견줄 때 씀. NOT_INPUT 을 붙인 것은 뺌
+QStringList typed(const QWidget *root);
+extern const char *const NOT_INPUT;
+// 적던 값을 버리고 닫을지 물음
+bool askDiscard(QWidget *parent);
 
 // 입력 칸 하나와 그 제목, 설명
 class Field : public QWidget {
@@ -86,8 +97,12 @@ public:
 class Form : public QDialog {
 public:
     using QDialog::QDialog;
+    // 적던 값이 있으면 물어본 뒤 닫음(Esc, X, 취소)
+    void reject() override;
 
 protected:
+    void watchChanges() { before = typed(this); }  // 칸을 다 채운 뒤 부름. 부르지 않은 창은 묻지 않음
+    std::optional<QStringList> before;
     QVBoxLayout *form = nullptr;
 
     QLineEdit *text(const QJsonValue &value = QJsonValue(), const QString &hint = QString());

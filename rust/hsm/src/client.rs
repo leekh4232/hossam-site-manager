@@ -65,7 +65,7 @@ pub fn post_wait(name: &str, args: &Map<String, Value>, wait: Duration) -> std::
     );
     // 연결 뒤 끊기면 꺼진 것으로, 답을 기다리다 시간이 지나면 오류로 봄(Python 의 ConnectionError 와 TimeoutError)
     let io = |e: std::io::Error| match e.kind() {
-        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => Fail::Error(HsmError("timed out".into())),
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => Fail::Error(HsmError(format!("관리자가 {}초 안에 답하지 않음. 하던 일은 계속되고 있을 수 있으니 잠시 뒤 상태를 다시 확인", wait.as_secs()))),
         _ => Fail::Down(e.to_string()),
     };
     stream.set_read_timeout(Some(wait)).map_err(io)?;
