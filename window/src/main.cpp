@@ -37,7 +37,8 @@ int main(int argc, char *argv[]) {
     // 이미 떠 있으면 그 창을 앞으로 가져오고 끝냄
     // 잠금 파일로 막으므로 앱이 바빠 소켓 연결이 늦어도 둘째 실행이 뚫리지 않음
     QString data = Backend::dataDir();
-    QString name = "hsm-" + QCryptographicHash::hash(data.toUtf8(), QCryptographicHash::Sha256).toHex().left(12);
+    // hsm 이 트레이에서 이 창에 말을 보낼 때 쓰는 이름(rust/hsm/src/single.rs)과 같아야 하므로 Windows 는 역슬래시로 바꿔 계산함
+    QString name = "hsm-" + QCryptographicHash::hash(QDir::toNativeSeparators(data).toUtf8(), QCryptographicHash::Sha256).toHex().left(12);
     app.setApplicationName(TITLE);
     QString problem;
     std::unique_ptr<Instance> instance = acquire(name, checkUpdate ? "check-update" : "open", data, &problem);
