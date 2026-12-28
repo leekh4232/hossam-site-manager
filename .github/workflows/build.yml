@@ -118,6 +118,8 @@ jobs:
       - name: 시험(관리 창)
         if: env.WINDOW_TESTS == 'ON'
         shell: bash
+        env:
+          QT_FORCE_STDERR_LOGGING: "1"  # Windows 에서 콘솔 창이 없으면 시험 기록이 디버거로만 가서 보이지 않음
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then PATH="$(cygpath -u "$QT_ROOT_DIR")/bin:$PATH"; fi
           # -V: 돌아간 시험 수를 기록에 남김. --no-tests=error: 시험이 하나도 없으면 실패로 봄
