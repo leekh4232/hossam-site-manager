@@ -106,7 +106,7 @@ QT_QPA_PLATFORM=offscreen build/window/hsm-window-live <사이트 폴더> <그�
 
 ### 자동 시험
 
-둘 다 화면 없이(offscreen) 돌고 데이터 폴더는 임시 폴더를 쓴다. CI 에서는 돌지 않는다.
+둘 다 화면 없이(offscreen) 돌고 데이터 폴더는 임시 폴더를 쓴다. CI 에서는 `v*` 태그 빌드와 「시험도 돌림」을 켠 수동 실행에서 맥과 Windows 모두 돈다.
 
 - `hsm-window-tests`: 「불편한 점 보내기」의 로그인, 토큰 갱신, 오류별 처리, 중복 방지, 창을 가짜 서버로 봄. 실제 GitHub 과 자격 증명 저장소에는 닿지 않음
 - `hsm-window-ui-tests`: 업데이트, 목록, 사이트 설정, 가상 호스트, Apache 창을 정해 둔 답만 주는 가짜 관리자에 붙여 봄

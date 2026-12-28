@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       test:
-        description: "시험도 돌림(Python pytest, cargo test)"
+        description: "시험도 돌림(Python pytest, cargo test, 관리 창 ctest)"
         type: boolean
         default: false
       mac_only:
@@ -27,6 +27,8 @@ env:
   # "false": 태그 빌드에서 Windows zip 은 아티팩트로만 올리고 릴리스에는 맥 zip 만 붙임. Windows 빌드가 실패해도 맥 릴리스는 나감
   # "true" : 릴리스에 Windows zip 도 붙임. 이때는 Windows 빌드가 실패하면 릴리스도 멈춤
   RELEASE_WINDOWS: "true"
+  # 관리 창의 시험도 만들지
+  WINDOW_TESTS: ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.test) && 'ON' || 'OFF' }}
 
 jobs:
   # 빌드할지 정함. contains() 는 대소문자를 가리지 않는 부분 일치라 build.yml, rebuild 같은 낱말도 빌드를 부름
@@ -106,13 +108,20 @@ jobs:
       - name: 관리 창 빌드(맥)
         if: runner.os == 'macOS'
         run: |
-          cmake -S window -B build/window -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+          cmake -S window -B build/window -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DHSM_TESTS=$WINDOW_TESTS
           cmake --build build/window --config Release -j 4
       - name: 관리 창 빌드(Windows)
         if: runner.os == 'Windows'
         run: |
-          cmake -S window -B build/window
+          cmake -S window -B build/window "-DHSM_TESTS=$env:WINDOW_TESTS"
           cmake --build build/window --config Release -j 4
+      - name: 시험(관리 창)
+        if: env.WINDOW_TESTS == 'ON'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then PATH="$(cygpath -u "$QT_ROOT_DIR")/bin:$PATH"; fi
+          # -V: 돌아간 시험 수를 기록에 남김. --no-tests=error: 시험이 하나도 없으면 실패로 봄
+          ctest --test-dir build/window -C Release -V --no-tests=error
       - name: hsm 빌드
         id: rust
         continue-on-error: true

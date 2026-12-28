@@ -9,7 +9,7 @@ GitHub Actions(`.github/workflows/build.yml`)는 push한 커밋 메시지에 `bu
 ### 빌드하는 경우
 
 - 브랜치 push: 맨 끝 커밋 메시지에 `build`가 있으면 빌드함. 시험은 돌지 않음
-- `v*` 태그 push: 태그가 가리키는 커밋 메시지에 `build`가 있으면 빌드하고 시험(pytest, cargo test)을 돌린 뒤 릴리스까지 함
+- `v*` 태그 push: 태그가 가리키는 커밋 메시지에 `build`가 있으면 빌드하고 시험(pytest, cargo test, 관리 창 ctest)을 돌린 뒤 릴리스까지 함
 - 수동 실행(Actions 화면의 Run workflow, `gh workflow run build.yml --ref <브랜치>`): 메시지와 상관없이 늘 빌드함. 「시험도 돌림」, 「맥만 빌드함」 입력값이 있음
 - `build`가 없는 커밋은 태그가 붙어 있어도 빌드하지 않음
 
