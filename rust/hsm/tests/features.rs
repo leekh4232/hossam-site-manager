@@ -42,7 +42,7 @@ fn site_commands() {
     e.put("web/pub/index.html", "PUB");
     e.put("app/server.js", APP);
     let (web, app) = (port(), port());
-    assert!(e.hsm(&["help"]).as_str().unwrap().contains("hsm update"));
+    assert!(e.hsm(&["help"]).as_str().unwrap().contains("mallang-site-manager update"));
     e.hsm(&["manager", "start"]);
     e.hsm(&["add", "web", "kind=static", &format!("dir={}", e.path("web")), &format!("port={web}")]);
     e.hsm(&["add", "app", "kind=express", &format!("dir={}", e.path("app")), &format!("port={app}")]);
