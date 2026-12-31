@@ -12,7 +12,10 @@
 | 자료 이전, 정적 사이트, CA 파일 경로, MCP 등록, 0.12.5로 되돌리기 | 실사용 컴퓨터의 임시 폴더(`windows-migration-check.ps1`) |
 | 창과 트레이, 자동 시작 단추, 업데이트 단추, Class Manager 연결 | 실제 전환 때 사람이 확인 |
 
-점검 스크립트는 맥에서 작성해 그 자리에서 실행하지 못했음. 시험을 켠 CI 실행의 「시험(Windows 자료 이전 점검 스크립트)」 단계가 통과한 커밋의 것만 실사용 컴퓨터에서 씀
+점검 스크립트는 CI의 윈도우에서 끝까지 통과했음(실행 52966737598, 커밋 `8122ca2`). 그 컴퓨터에는 아래 둘이 없었으므로 실사용 컴퓨터에서 처음 확인됨
+
+- 돌고 있는 실제 앱: 앞뒤 상태가 모두 비어 있거나 그대로인 경우만 확인
+- `claude`와 `codex` 명령: MCP 등록 이전은 건너뜀
 
 ## 임시 폴더로 나뉘지 않는 것
 
@@ -47,7 +50,7 @@
 
 ```powershell
 $at = "$env:USERPROFILE\Downloads\mallang-check"
-gh run download <실행 번호> -R leekh4232/hossam-site-manager -n hsm-Windows -D "$at\zip"
+gh run download 52966737598 -R leekh4232/hossam-site-manager -n hsm-Windows -D "$at\zip"
 gh release download v0.12.5 -R leekh4232/hossam-site-manager -p hossam-site-manager-windows-x64.zip -D "$at\zip-old"
 Expand-Archive "$at\zip\mallang-site-manager-windows-x64.zip" "$at\new"
 Expand-Archive "$at\zip-old\hossam-site-manager-windows-x64.zip" "$at\old"
@@ -68,7 +71,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File docs\windows-migration-check
 - Apache 설정이 `C:\Apache24\conf`가 아닌 경우: `-ApacheConf <폴더>` 추가
 - 포트가 겹친 경우: `-Port <번호>` 추가. 이 번호부터 셋을 씀
 
-- 걸리는 시간: 보통 3~5분. 8분을 넘기면 스스로 멈추고 임시 폴더를 정리함
+- 걸리는 시간: CI에서 1분 40초. 실제 자료가 많으면 해시를 계산하느라 더 걸림. 8분을 넘기면 스스로 멈추고 임시 폴더를 정리함
 - 10분이 지나도 새 줄이 없는 경우: `Ctrl+C`로 멈추고 마지막 줄을 보고. 마지막 줄이 멈춘 자리임
 
 ### 3. 견주는 상태
