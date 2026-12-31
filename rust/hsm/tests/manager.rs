@@ -67,7 +67,7 @@ fn stopped_task_still_starts_at_logon() {
     // 화면 세션이 없는 곳(Actions)에서는 등록까지만 되고 작업이 관리자를 띄우지 못할 수 있음
     let on = e.run(&["autostart", "on"]);
     let xml = tasks();
-    assert!(xml.contains("<TimeTrigger>") && xml.contains("hsm-background.exe"), "{}{xml}", on.2);
+    assert!(xml.contains("<TimeTrigger>") && xml.contains("mallang-site-manager-background.exe"), "{}{xml}", on.2);
     e.hsm(&["manager", "stop"]);
     let xml = tasks();
     assert!(!up(&e));
@@ -81,7 +81,7 @@ fn stopped_task_still_starts_at_logon() {
 fn background_runs_manager() {
     let e = Env::new("bg A&B%20", false, json!({}));
     let log = e.at("data/manager.log");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hsm-background"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mallang-site-manager-background"))
         .args([&log, &e.at("data")])
         .env("HSM_NO_TRAY", "1")
         .env("https_proxy", "http://127.0.0.1:9")

@@ -390,7 +390,7 @@ fn op_php_settings(values: &Map<String, Value>) -> Result<Value> {
     let _g = apache::lock();
     let a = ask()?;
     let path = ini_target(&a);
-    let mut text = if exists(&path) { apache::read(&path)? } else { "; Hossam Site Manager 에서 바꾼 PHP 설정\n".into() };
+    let mut text = if exists(&path) { apache::read(&path)? } else { "; 말랑말랑 Site Manager 에서 바꾼 PHP 설정\n".into() };
     for (k, v) in values {
         text = set_value(&text, k, &py_str(v));
     }

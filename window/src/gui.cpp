@@ -499,7 +499,7 @@ QString UpdateDialog::how() const {
     // rust/hsm/src/update.rs 의 by_scoop 과 같은 기준
     if (QCoreApplication::applicationDirPath().contains("/scoop/apps/", Qt::CaseInsensitive))
         return "Scoop으로 설치하셨으므로 Scoop으로 업데이트해 주세요. 앱을 「모두 끄고 닫기」로 끝낸 뒤 터미널에서 "
-               "scoop update 와 scoop update hossam-site-manager 를 차례로 실행합니다.";
+               "scoop update 와 scoop update " + QCoreApplication::applicationDirPath().section("/apps/", 1).section('/', 0, 0) + " 를 차례로 실행합니다.";
     if (!Backend::frozen())
         return "소스로 실행 중이라 자동으로 바꾸지 않습니다. 저장소를 pull 해서 올려 주세요.";
     if (release.url.isEmpty())
@@ -508,7 +508,7 @@ QString UpdateDialog::how() const {
 }
 
 static void openReleases() {
-    QDesktopServices::openUrl(QUrl("https://github.com/leekh4232/hossam-site-manager/releases/latest"));
+    QDesktopServices::openUrl(QUrl("https://github.com/leekh4232/mallang-site-manager/releases/latest"));
 }
 
 void UpdateDialog::page() {
@@ -759,7 +759,7 @@ Window::Window() {
                         button("불편한 점 보내기", [this] { FeedbackDialog(this).exec(); }), check}, 1));
     setCentralWidget(body);
     // 맥은 화면 맨 위 메뉴 막대에, 윈도우는 창 위쪽에 보임
-    menuBar()->addMenu("도움말")->addAction("사용법", [] { QDesktopServices::openUrl(QUrl("https://hossam.kr/apps/hossam-site-manager/manual.html")); });
+    menuBar()->addMenu("도움말")->addAction("사용법", [] { QDesktopServices::openUrl(QUrl("https://hossam.kr/apps/mallang-site-manager/manual.html")); });
 
     timer = new QTimer(this);
     timer->setInterval(2000);

@@ -1,18 +1,18 @@
 [package]
 name = "hsm"
 # 프로그램 버전은 hsm/__init__.py 와 같게 맞춤(업데이트가 이 값으로 비교함)
-version = "0.12.5"
+version = "0.12.6"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 
 [[bin]]
-name = "hsm"
+name = "mallang-site-manager"
 path = "src/main.rs"
 
 # Windows 의 자동 시작 작업이 부르는 창 없는 실행 파일. 다른 운영체제의 묶음에는 넣지 않음
 [[bin]]
-name = "hsm-background"
+name = "mallang-site-manager-background"
 path = "src/background.rs"
 
 # 고른 까닭은 저장소 루트의 PORTING.md 「의존 크레이트」에 적음. 새로 더할 때도 거기에 적음

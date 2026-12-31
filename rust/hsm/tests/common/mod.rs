@@ -79,7 +79,7 @@ impl Env {
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
-        let exe = std::env::var("HSM_TEST_EXE").unwrap_or(env!("CARGO_BIN_EXE_hsm").into());
+        let exe = std::env::var("HSM_TEST_EXE").unwrap_or(env!("CARGO_BIN_EXE_mallang-site-manager").into());
         let mut c = Command::new(exe);
         c.args(args).stdin(Stdio::null()).env("HSM_DATA_DIR", self.at("data")).env("HSM_NO_TRAY", "1").env_remove("CLAUDE_CONFIG_DIR").env_remove("CODEX_HOME");
         if !self.online {

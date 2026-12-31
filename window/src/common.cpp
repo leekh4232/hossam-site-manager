@@ -15,7 +15,7 @@
 #include <QScrollBar>
 #include <QStyle>
 
-const QString TITLE = QStringLiteral("Hossam Site Manager");
+const QString TITLE = QStringLiteral("말랑말랑 Site Manager");
 const QString VERSION = QStringLiteral(HSM_VERSION);
 const QString GREEN = QStringLiteral("#2aa35e"), RED = QStringLiteral("#e5534b"), ORANGE = QStringLiteral("#d08a1c"),
               GRAY = QStringLiteral("#8b93a1");

@@ -22,7 +22,7 @@ const QJsonObject CODE{{"device_code", "DEV-SECRET"}, {"user_code", "ABCD-1234"}
                        {"verification_uri", "https://github.com/login/device"}, {"expires_in", 900}, {"interval", 5}};
 const QJsonObject TOKEN{{"access_token", "ghu_new"}, {"expires_in", 28800}, {"refresh_token", "ghr_new"},
                         {"refresh_token_expires_in", 15897600}};
-const QString ISSUE_URL = QStringLiteral("https://github.com/leekh4232/hossam-site-manager/issues/12");
+const QString ISSUE_URL = QStringLiteral("https://github.com/leekh4232/mallang-site-manager/issues/12");
 const QJsonObject CREATED{{"number", 12}, {"html_url", ISSUE_URL}};
 const Draft DRAFT{"제목", "내용", false};
 
@@ -183,7 +183,7 @@ private Q_SLOTS:
         QCOMPARE(job.waits, QList<double>({5, 5, 10}));
         QCOMPARE(object(*store.value)["refresh"].toString(), "ghr_new");
         const Call &last = server.calls.last();
-        QCOMPARE(last.url, "https://api.github.com/repos/leekh4232/hossam-site-manager/issues");
+        QCOMPARE(last.url, "https://api.github.com/repos/leekh4232/mallang-site-manager/issues");
         QCOMPARE(last.headers["Authorization"], QByteArray("Bearer ghu_new"));
         QCOMPARE(object(last.data), QJsonObject({{"title", "제목"}, {"body", "내용\n\n---\n\n앱 1.0 · OS 1"}}));
         QVERIFY(loadDraft().title.isEmpty());

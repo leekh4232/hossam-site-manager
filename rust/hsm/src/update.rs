@@ -15,16 +15,16 @@ use serde_json::{Map, Value, json};
 
 use crate::util::{self, HsmError, Result, WIN, paths};
 
-pub const REPO: &str = "leekh4232/hossam-site-manager";
+pub const REPO: &str = "leekh4232/mallang-site-manager";
 // .github/workflows/build.yml 이 릴리스에 붙이는 파일 이름과 같아야 함
-pub const ASSET: &str = if WIN { "hossam-site-manager-windows-x64.zip" } else { "hossam-site-manager-macos-arm64.zip" };
+pub const ASSET: &str = if WIN { "mallang-site-manager-windows-x64.zip" } else { "mallang-site-manager-macos-arm64.zip" };
 // zip 맨 위의 폴더와 그 안의 실행 파일
-const BUNDLE: &str = if WIN { "Hossam Site Manager" } else { "Hossam Site Manager.app" };
-const BINARY: &str = if WIN { "Hossam Site Manager.exe" } else { "Contents/MacOS/hsm" };
+pub const BUNDLE: &str = if WIN { "mallang-site-manager" } else { "mallang-site-manager.app" };
+const BINARY: &str = if WIN { crate::client::WINDOW } else { "Contents/MacOS/mallang-site-manager" };
 /// 보조 스크립트가 부르는 숨은 명령의 이름
 pub const SWAP: &str = "__swap";
 const CURL: &str = if WIN { "curl.exe" } else { "/usr/bin/curl" };
-const AGENT: &str = "hossam-site-manager";
+const AGENT: &str = util::NAME;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Release {
@@ -105,7 +105,7 @@ pub fn skip(version: &str) -> Result<()> {
 }
 
 /// 새 임시 폴더(hsm-update-…). 현재 사용자만 읽음
-fn temp_dir() -> Result<PathBuf> {
+pub fn temp_dir() -> Result<PathBuf> {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let dir = std::env::temp_dir().join(format!("hsm-update-{}-{nanos}", std::process::id()));
     std::fs::create_dir(&dir)?;
@@ -257,7 +257,7 @@ pub fn install_target() -> Option<PathBuf> {
         return None;
     }
     // 내려받은 자리에서 바로 열면 맥이 읽기 전용 임시 위치(App Translocation)에서 실행함
-    if target.components().any(|c| c.as_os_str() == "AppTranslocation") || !writable(target.parent()?) {
+    if crate::autostart::translocated() || !writable(target.parent()?) {
         return None;
     }
     Some(target)
@@ -271,20 +271,28 @@ pub fn take_error() -> String {
     text.trim_start_matches('\u{feff}').trim().to_string()
 }
 
-fn sh(value: &str) -> String {
+pub fn sh(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-fn ps(value: &str) -> String {
+pub fn ps(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-fn s(p: &Path) -> String {
+pub fn s(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// 프로그램이 하나라도 떠 있는지 보는 셸(Windows 는 PowerShell) 조건
+pub fn alive(pids: &[u32]) -> String {
+    if WIN {
+        let ids = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        return format!("(Get-Process -Id {ids} -ErrorAction SilentlyContinue)");
+    }
+    pids.iter().map(|p| format!("kill -0 {p} 2>/dev/null")).collect::<Vec<_>>().join(" || ")
+}
+
 pub fn mac_script(app: &Path, archive: &Path, pids: &[u32], relaunch: bool) -> String {
-    let alive = pids.iter().map(|p| format!("kill -0 {p} 2>/dev/null")).collect::<Vec<_>>().join(" || ");
     format!(
         r#"#!/bin/sh
 APP={app}
@@ -330,6 +338,7 @@ fi
 rm -rf "$OLD"
 finish 0
 "#,
+        alive = alive(pids),
         app = sh(&s(app)),
         zip = sh(&s(archive)),
         work = sh(&s(archive.parent().unwrap_or(Path::new(".")))),
@@ -341,17 +350,16 @@ finish 0
 }
 
 pub fn windows_script(folder: &Path, archive: &Path, pids: &[u32]) -> String {
-    let ids = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
     format!(
         r#"$app = {app}
 $work = {work}
 $old = "$app.old"
 try {{
-    for ($i = 0; $i -lt 120 -and (Get-Process -Id {ids} -ErrorAction SilentlyContinue); $i++) {{ Start-Sleep -Milliseconds 500 }}
+    for ($i = 0; $i -lt 120 -and {alive}; $i++) {{ Start-Sleep -Milliseconds 500 }}
     Expand-Archive -LiteralPath {zip} -DestinationPath "$work\new" -Force -ErrorAction Stop
     $new = "$work\new\{BUNDLE}"
     if (-not (Test-Path -LiteralPath "$new\{BINARY}")) {{ throw '받은 파일 안에 프로그램이 없음' }}
-    # AI 연결(hsm.exe mcp)이 이 폴더의 파일을 잡고 있으면 폴더를 옮길 수 없음
+    # AI 연결(mallang-site-manager.exe mcp)이 이 폴더의 파일을 잡고 있으면 폴더를 옮길 수 없음
     Get-Process | Where-Object {{ $_.Path -and $_.Path.StartsWith("$app\", 'OrdinalIgnoreCase') }} | Stop-Process -Force
     Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
     $moved = $false
@@ -368,7 +376,7 @@ try {{
 }} catch {{
     Set-Content -LiteralPath {error} -Value $_.Exception.Message -Encoding UTF8
     # 창이 아직 떠 있으면 아래 줄은 그 창을 앞으로 올리기만 하므로, 꺼진 관리자는 따로 켬
-    if (Test-Path -LiteralPath "$app\hsm.exe") {{ & "$app\hsm.exe" manager start *> $null }}
+    if (Test-Path -LiteralPath "$app\{CLI}") {{ & "$app\{CLI}" manager start *> $null }}
 }}
 Start-Process -FilePath "$app\{BINARY}"
 # 방금 끝난 프로그램 파일은 몇 초 동안 지워지지 않기도 하므로 다시 해 봄. 바꾸지 못했으면 남은 것이 원래 프로그램일 수 있어 두고 감
@@ -378,6 +386,8 @@ for ($i = 0; $done -and $i -lt 60 -and (Test-Path -LiteralPath $old); $i++) {{
 }}
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 "#,
+        CLI = crate::client::CLI,
+        alive = alive(pids),
         app = ps(&s(folder)),
         work = ps(&s(archive.parent().unwrap_or(Path::new(".")))),
         zip = ps(&s(archive)),
@@ -387,18 +397,24 @@ Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 
 /// 보조 스크립트를 따로 띄움. pids 가 모두 끝나길 기다려 바꿈. 부른 쪽들은 곧바로 끝나야 함
 pub fn start_install(target: &Path, archive: &Path, pids: &[u32], relaunch: bool) -> Result<()> {
+    let script = if WIN { windows_script(target, archive, pids) } else { mac_script(target, archive, pids, relaunch) };
+    launch(archive.parent().unwrap_or(Path::new(".")), &script)
+}
+
+/// 스크립트를 work 폴더에 적고 이 프로그램과 떨어진 프로세스로 띄움
+pub fn launch(work: &Path, script: &str) -> Result<()> {
     let mut c = if WIN {
-        let script = archive.with_file_name("update.ps1");
+        let file = work.join("update.ps1");
         // Python 의 "utf-8-sig": PowerShell 5 가 한글을 바르게 읽도록 BOM 을 붙임
-        std::fs::write(&script, format!("\u{feff}{}", windows_script(target, archive, pids)))?;
+        std::fs::write(&file, format!("\u{feff}{script}"))?;
         let mut c = Command::new("powershell");
-        c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(script);
+        c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(file);
         c
     } else {
-        let script = archive.with_file_name("update.sh");
-        std::fs::write(&script, mac_script(target, archive, pids, relaunch))?;
+        let file = work.join("update.sh");
+        std::fs::write(&file, script)?;
         let mut c = Command::new("/bin/sh");
-        c.arg(script);
+        c.arg(file);
         c
     };
     c.current_dir(std::env::temp_dir()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -547,8 +563,8 @@ mod tests {
 
     #[test]
     fn knows_scoop_folder() {
-        assert!(by_scoop(Path::new(r"C:\Users\a\scoop\apps\hossam-site-manager\current")));
-        assert!(!by_scoop(Path::new(r"C:\Users\a\scoop-notes\Hossam Site Manager")));
+        assert!(by_scoop(Path::new(r"C:\Users\a\scoop\apps\mallang-site-manager\current")));
+        assert!(!by_scoop(Path::new(r"C:\Users\a\scoop-notes\mallang-site-manager")));
     }
 
     #[test]
@@ -593,9 +609,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let src = root.join("src").join(BUNDLE).join("Contents/MacOS");
         std::fs::create_dir_all(&src).unwrap();
-        std::fs::write(src.join("hsm"), "#!/bin/sh\necho new\n").unwrap();
+        std::fs::write(src.join("mallang-site-manager"), "#!/bin/sh\necho new\n").unwrap();
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(src.join("hsm"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(src.join("mallang-site-manager"), std::fs::Permissions::from_mode(0o755)).unwrap();
         let work = root.join("work");
         std::fs::create_dir_all(&work).unwrap();
         let zip = work.join(ASSET);
@@ -603,8 +619,8 @@ mod tests {
         assert!(ok.success());
         let app = root.join("Installed.app");
         std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-        std::fs::write(app.join("Contents/MacOS/hsm"), old).unwrap();
-        std::fs::set_permissions(app.join("Contents/MacOS/hsm"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(app.join(BINARY), old).unwrap();
+        std::fs::set_permissions(app.join(BINARY), std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut waiter = Command::new("sleep").arg("1").spawn().unwrap();
         let waiter_id = waiter.id();
         // 끝난 프로세스가 좀비로 남으면 kill -0 이 성공하므로 바로 거둠(실제로는 launchd 가 거둠)
@@ -613,7 +629,7 @@ mod tests {
         let status = Command::new("/bin/sh").arg("-c").arg(script).status().unwrap();
         reaper.join().unwrap().unwrap();
         assert!(status.success());
-        assert_eq!(std::fs::read_to_string(app.join("Contents/MacOS/hsm")).unwrap(), "#!/bin/sh\necho new\n");
+        assert_eq!(std::fs::read_to_string(app.join(BINARY)).unwrap(), "#!/bin/sh\necho new\n");
         assert_eq!(marker.is_some_and(|m| root.join(m).exists()), marker.is_some());
         assert!(!root.join("Installed.app.new").exists());
         assert!(!work.exists() && !root.join("Installed.app.old").exists() && !root.join("err.txt").exists());

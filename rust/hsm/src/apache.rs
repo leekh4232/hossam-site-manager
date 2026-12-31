@@ -28,7 +28,7 @@ const HIDE_SHORT_NAMES: &str = r#"
     <LocationMatch "/[^/.]{1,6}~[0-9]+(?:\.[^/]{0,3})?[. ]*(?:/|$)">
         Require all denied
     </LocationMatch>"#;
-const INCLUDE_NOTE: &str = "# Hossam Site Manager 가 만든 가상 호스트와 PHP 사이트";
+const INCLUDE_NOTE: &str = "# 말랑말랑 Site Manager 가 만든 가상 호스트와 PHP 사이트";
 
 /// 설정 파일을 고치는 일은 한 번에 하나만. php.rs 도 같은 잠금을 씀(Python 의 apache._lock).
 /// Python 은 RLock 이지만 여기서는 바깥 입구(op_*, apply_sites, php 의 op_*)에서만 잡고 안쪽 함수는 잡지 않음
@@ -39,7 +39,7 @@ fn hide_rules() -> String {
 }
 
 fn vhosts_header() -> String {
-    format!("# Hossam Site Manager 로 추가한 가상 호스트\n{HIDE_MARK}\n")
+    format!("# 말랑말랑 Site Manager 로 추가한 가상 호스트\n{HIDE_MARK}\n")
 }
 
 pub(crate) fn lock() -> MutexGuard<'static, ()> {
@@ -858,16 +858,65 @@ fn include_line() -> String {
     format!("IncludeOptional \"{}/hsm-*.conf\"", slash(&here()))
 }
 
-fn main_with_include() -> Result<Vec<(String, String)>> {
-    let path = conf_file()?;
-    let text = read(&path)?;
+/// httpd.conf 의 글에 우리 설정을 읽는 줄을 더함. 이미 있으면 그대로
+fn with_include(text: &str) -> String {
     let line = include_line();
     if text.contains(&line) {
-        return Ok(vec![]);
+        return text.to_string();
+    }
+    // 옛 경로로 읽는 줄이 남은 채 새 줄을 더하면 같은 설정을 두 번 읽음
+    let text = crate::legacy::old_data().map_or(text.to_string(), |old| with_moved_paths(text, &old));
+    if text.contains(&line) {
+        return text;
     }
     let mut c = Conf::new(&text);
     c.append(&format!("\n{INCLUDE_NOTE}\n{line}"));
-    Ok(vec![(path, c.text())])
+    c.text()
+}
+
+/// 옛 데이터 폴더의 경로를 지금 폴더로 바꾼 글
+fn with_moved_paths(text: &str, old: &Path) -> String {
+    let (old, new) = (slash(&old.to_string_lossy()), slash(&data()));
+    let back = |s: &str| s.replace('/', "\\");
+    let text = text.replace(&format!("{old}/"), &format!("{new}/"));
+    if WIN { text.replace(&format!("{}\\", back(&old)), &format!("{}\\", back(&new))) } else { text }
+}
+
+/// Apache 가 읽는 모든 설정에서 옛 데이터 폴더의 경로를 바꿈. 옛 자리의 링크로도 열리므로 못 바꿔도 사이트는 그대로임
+pub fn move_data_paths(old: &Path) -> Result<()> {
+    if !is_dir(&here()) {
+        return Ok(()); // 이 앱으로 Apache 를 다룬 적이 없음
+    }
+    let _g = lock();
+    let mut new = Vec::new();
+    for p in files()? {
+        let text = with_moved_paths(&read(&p)?, old);
+        new.push((p, text));
+    }
+    commit_locked(new)
+}
+
+/// 데이터 폴더의 이름을 바꿀 수 있게 Apache 가 잡은 로그를 놓게 함. PHP 사이트의 설정은 apply_sites 가 다시 만듦.
+/// 앱이 직접 띄운 Apache 는 출력 파일까지 잡고 있어 끔. 껐으면 true
+#[cfg(windows)]
+pub fn release() -> Result<bool> {
+    if !is_dir(&here()) || !running().unwrap_or(false) {
+        return Ok(false);
+    }
+    if exists(&sites_conf()) {
+        let _g = lock();
+        commit_locked(vec![(sites_conf(), sites_text(&[])?)])?;
+    }
+    if service()?.is_some() {
+        return Ok(false);
+    }
+    command("stop")?;
+    wait(false)
+}
+
+#[cfg(not(windows))]
+pub fn release() -> Result<bool> {
+    Ok(false)
 }
 
 // ---- PHP 사이트
@@ -910,7 +959,7 @@ fn app_log(id: &str) -> String {
 }
 
 fn sites_text(sites: &[Site]) -> Result<String> {
-    let mut out = vec!["# Hossam Site Manager 가 다시 만드는 파일. 직접 고치면 지워짐".to_string()];
+    let mut out = vec!["# 말랑말랑 Site Manager 가 다시 만드는 파일. 직접 고치면 지워짐".to_string()];
     for s in sites {
         let root = slash(&normpath(&Path::new(&s.dir).join(s.root.as_deref().filter(|r| !r.is_empty()).unwrap_or(".")).to_string_lossy()));
         let (root, pattern) = (quote(&root)?, quote(&dir_pattern(&root))?);
@@ -974,9 +1023,9 @@ pub fn apply_sites(sites: &[Site]) -> Result<()> {
         crate::bail!("Apache 에 PHP 가 연결되어 있지 않음. 「Apache · PHP 설정」의 「PHP 설정」에서 연결함");
     }
     let _g = lock();
-    let mut new = main_with_include()?;
-    new.push((conf, text));
-    commit_locked(new)
+    let main = conf_file()?;
+    let included = with_include(&read(&main)?);
+    commit_locked(vec![(main, included), (conf, text)])
 }
 
 /// 5MB 를 넘은 PHP 사이트의 로그를 app.log.1 로 넘기고, Apache 가 새 파일에 쓰게 함. manager 가 가끔 부름
@@ -1355,13 +1404,9 @@ fn load() -> Result<(Texts, BTreeSet<u64>)> {
 
 fn save(texts: &Texts) -> Result<()> {
     let mut new: Vec<(String, String)> = texts.iter().map(|(p, c)| (p.clone(), c.text())).collect();
-    if !main_with_include()?.is_empty() {
-        let conf = conf_file()?;
-        if let Some(entry) = new.iter_mut().find(|(p, _)| same(p, &conf)) {
-            let mut c = Conf::new(&entry.1);
-            c.append(&format!("{INCLUDE_NOTE}\n{}", include_line()));
-            entry.1 = c.text();
-        }
+    let conf = conf_file()?;
+    if let Some((_, text)) = new.iter_mut().find(|(p, _)| same(p, &conf)) {
+        *text = with_include(text);
     }
     commit_locked(new)
 }

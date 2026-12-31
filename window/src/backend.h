@@ -57,9 +57,11 @@ struct UpdateJob {
 
 class Backend {
 public:
+    // 0.12.5 까지의 앱 폴더와 데이터 폴더를 지금 이름으로 옮김(rust/hsm/src/legacy.rs). 앱 폴더를 옮기느라 창이 닫혀야 하면 true
+    static bool settle(bool stay);
     // 데이터 폴더. HSM_DATA_DIR 이 있으면 그것(시험)
     static QString dataDir();
-    // hsm 실행 파일. HSM_EXE 가 있으면 그것(개발 중에는 Python 관리자를 부르는 스크립트), 없으면 창과 같은 폴더의 hsm
+    // hsm 실행 파일. HSM_EXE 가 있으면 그것(개발 중에는 Python 관리자를 부르는 스크립트), 없으면 창과 같은 폴더의 mallang-site-manager
     static QString hsmPath();
     // 설치한 앱으로 실행 중인지. 창 옆에 hsm 이 있으면 설치본으로 봄
     static bool frozen();

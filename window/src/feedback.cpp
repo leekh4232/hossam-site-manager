@@ -22,7 +22,7 @@ namespace feedback {
 namespace {
 // 모든 Hossam 앱이 함께 쓰는 GitHub App 의 Client ID(공개해도 되는 값)
 const QString CLIENT_ID = QStringLiteral("Iv23li9tblDqvQfLGF2q");
-const QString REPO = QStringLiteral("leekh4232/hossam-site-manager");
+const QString REPO = QStringLiteral("leekh4232/mallang-site-manager");
 const QString GITHUB = QStringLiteral("https://github.com/");
 const QUrl DEVICE_URL(GITHUB + "login/device/code");
 const QUrl TOKEN_URL(GITHUB + "login/oauth/access_token");
@@ -67,7 +67,7 @@ private:
 
 Answer post(const QUrl &url, const QByteArray &data, const Headers &headers) {
     QNetworkRequest req(url);
-    req.setRawHeader("User-Agent", "hossam-site-manager");
+    req.setRawHeader("User-Agent", "mallang-site-manager");
     for (auto it = headers.begin(); it != headers.end(); ++it)
         req.setRawHeader(it.key(), it.value());
     req.setHeader(QNetworkRequest::ContentLengthHeader, data.size());

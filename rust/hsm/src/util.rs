@@ -12,6 +12,9 @@ use serde_json::{Map, Value};
 
 pub const WIN: bool = cfg!(windows);
 
+/// 데이터 폴더, 실행 파일, 자동 시작, MCP 등록에 함께 쓰는 이름
+pub const NAME: &str = "mallang-site-manager";
+
 /// 사용자에게 그대로 보여 줄 오류. Python 의 HsmError 와 같이 글 하나만 들고 다님
 #[derive(Debug, Clone, PartialEq)]
 pub struct HsmError(pub String);
@@ -52,12 +55,12 @@ pub fn home() -> &'static Path {
     })
 }
 
-fn default_data_dir() -> PathBuf {
+pub fn default_data_dir() -> PathBuf {
     if WIN {
         let appdata = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| home().join("AppData").join("Roaming"));
-        return appdata.join("hossam-site-manager");
+        return appdata.join(NAME);
     }
-    home().join("Library").join("Application Support").join("hossam-site-manager")
+    home().join("Library").join("Application Support").join(NAME)
 }
 
 /// 데이터 폴더. HSM_DATA_DIR 이 있으면 그것(시험용)
@@ -65,7 +68,8 @@ pub fn data() -> &'static Path {
     static DATA: OnceLock<PathBuf> = OnceLock::new();
     DATA.get_or_init(|| match std::env::var_os("HSM_DATA_DIR") {
         Some(v) if !v.is_empty() => PathBuf::from(v),
-        _ => default_data_dir(),
+        // 옛 폴더를 옮기지 못했으면 그대로 씀. 창(window/src/backend.cpp 의 dataDir)도 같은 기준
+        _ => crate::legacy::old_data().filter(|old| old.is_dir() && !default_data_dir().exists()).unwrap_or_else(default_data_dir),
     })
 }
 

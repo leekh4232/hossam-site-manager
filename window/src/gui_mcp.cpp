@@ -3,7 +3,7 @@
 #include <QCheckBox>
 #include <QMessageBox>
 
-static const QString RESTART = QStringLiteral("이미 열려 있는 Claude Code·Codex 는 새로 시작해야 hsm 도구가 보입니다.");
+static const QString RESTART = QStringLiteral("이미 열려 있는 Claude Code·Codex 는 새로 시작해야 mallang-site-manager 도구가 보입니다.");
 
 McpDialog::McpDialog(QWidget *parent) : QDialog(parent), command(Backend::mcpCommand()) {
     setWindowTitle("MCP 등록");
@@ -95,7 +95,7 @@ void McpDialog::doRegister() {
         QStringList lines;
         for (const McpTarget &t : other)
             lines << QStringLiteral("%1: %2").arg(t.label, t.current->join(" "));
-        QString ask = QStringLiteral("이미 hsm 이라는 이름으로 다른 명령이 등록되어 있습니다.\n\n%1\n\n지금 실행 중인 앱의 명령으로 바꿀까요?").arg(lines.join("\n"));
+        QString ask = QStringLiteral("이미 mallang-site-manager 라는 이름으로 다른 명령이 등록되어 있습니다.\n\n%1\n\n지금 실행 중인 앱의 명령으로 바꿀까요?").arg(lines.join("\n"));
         if (QMessageBox::question(this, "MCP 등록", ask) != QMessageBox::Yes)
             return;
     }

@@ -3,6 +3,7 @@
 // 실행 인자(PORTING.md 「창 실행 인자」)
 //   없음            창을 엶
 //   --tray          옛 트레이 자동 시작 등록이 부름. 창 없이 hsm manager start 만 하고 끝냄
+//   --stay          앱 폴더를 옮기지 못한 보조 스크립트가 부름. 옮기기를 다시 하지 않고 창을 엶
 //   --check-update  트레이 「업데이트 확인」이 부름. 창을 열고 바로 직접 확인함
 // 이미 떠 있으면 그 창에 open 또는 check-update 를 보내고 끝냄. hsm 은 quit 을 보내 창을 닫게 함
 #include "backend.h"
@@ -33,6 +34,9 @@ int main(int argc, char *argv[]) {
             return 1;
         }
     }
+    // 잠금과 창 이름이 데이터 폴더를 따르므로 먼저 옮김
+    if (Backend::settle(args.contains("--stay")))
+        return 0;
     bool checkUpdate = args.contains("--check-update");
     // 이미 떠 있으면 그 창을 앞으로 가져오고 끝냄
     // 잠금 파일로 막으므로 앱이 바빠 소켓 연결이 늦어도 둘째 실행이 뚫리지 않음

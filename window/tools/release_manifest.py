@@ -12,7 +12,7 @@ tag, folder, notes = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.ar
 if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
     sys.exit(f"태그가 vX.Y.Z 꼴이 아님: {tag}")
 files = []
-for path in sorted(folder.glob("hossam-site-manager-*.zip")):
+for path in sorted(folder.glob("*-site-manager-*.zip")):
     with path.open("rb") as f:
         files.append({"name": path.name, "size": path.stat().st_size, "sha256": hashlib.file_digest(f, "sha256").hexdigest()})
 if not files:

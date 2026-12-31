@@ -1,14 +1,14 @@
-# Hossam Site Manager
+# 말랑말랑 Site Manager
 
 내 컴퓨터에서 정적(HTML)·Flask·Express·Hono·PHP 사이트를 띄우고 관리하는 개인용 프로그램입니다. 직접 설치한 Apache의 설정과 가상 호스트, PHP 확장도 화면에서 다룹니다. 창을 닫으면 앱은 트레이에 남고 사이트도 계속 열려 있습니다.
 
-그림을 보며 따라 하는 사용법은 https://hossam.kr/apps/hossam-site-manager/manual.html 에 있습니다.
+그림을 보며 따라 하는 사용법은 https://hossam.kr/apps/mallang-site-manager/manual.html 에 있습니다.
 
 ## 0.6.0에서 달라진 것
 
 컴퓨터 부담을 줄이려고 프로그램의 짜임을 바꿨습니다. Python과 PySide6로 만들던 앱을 두 프로그램으로 나눴습니다.
 
-- **`hsm`**: Rust로 만든 프로그램입니다. 사이트 관리, 명령, MCP, 트레이 아이콘을 맡고 늘 떠 있는 것은 이 프로그램 하나입니다.
+- **`mallang-site-manager`**: Rust로 만든 프로그램입니다. 사이트 관리, 명령, MCP, 트레이 아이콘을 맡고 늘 떠 있는 것은 이 프로그램 하나입니다.
 - **관리 창**: C++ Qt Widgets로 만들었습니다. 열 때만 뜨고 닫으면 끝납니다.
 
 기능과 화면은 0.5.0과 같습니다. 두 판의 화면을 화소 단위로 비교해 맞췄습니다. 데이터 폴더와 설정 형식도 그대로라 0.5.0에서 쓰던 사이트 목록과 설정을 그대로 이어 씁니다.
@@ -33,8 +33,8 @@ Claude Code나 Codex에 말로 부탁하면 AI가 이 앱으로 사이트와 Apa
 
 ### 소통 방식
 
-- **MCP**: AI 프로그램이 다른 프로그램의 기능을 불러 쓰는 연결 규격입니다. 한 번 연결해 두면 Claude Code와 Codex가 `hsm mcp`로 이 앱의 도구 26개를 부르고 결과를 받습니다. 관리 창의 「MCP 등록」 버튼으로 연결합니다. 자세한 내용은 [AI 연결](#ai-연결)에 있습니다.
-- **명령줄**: AI가 터미널에서 `hsm` 명령을 실행해도 같은 일을 할 수 있습니다. 실행 방법은 [명령](#명령)에 있습니다.
+- **MCP**: AI 프로그램이 다른 프로그램의 기능을 불러 쓰는 연결 규격입니다. 한 번 연결해 두면 Claude Code와 Codex가 `mallang-site-manager mcp`로 이 앱의 도구 26개를 부르고 결과를 받습니다. 관리 창의 「MCP 등록」 버튼으로 연결합니다. 자세한 내용은 [AI 연결](#ai-연결)에 있습니다.
+- **명령줄**: AI가 터미널에서 `mallang-site-manager` 명령을 실행해도 같은 일을 할 수 있습니다. 실행 방법은 [명령](#명령)에 있습니다.
 
 ### AI 사용량 비교
 
@@ -63,8 +63,8 @@ AI는 도구 설명을 읽는 데도 토큰을 씁니다. 짧은 일 하나만 �
 이어서 앱을 설치함. 서명이 없는 앱이라 처음 열기 전에 둘째 명령을 한 번 실행함. 이 명령은 macOS의 확인 절차를 건너뛰므로 이 방법으로 받은 앱에만 써야 함
 
 ```sh
-brew install --cask leekh4232/tap/hossam-site-manager
-xattr -dr com.apple.quarantine "/Applications/Hossam Site Manager.app"
+brew install --cask leekh4232/tap/mallang-site-manager
+xattr -dr com.apple.quarantine /Applications/mallang-site-manager.app
 ```
 
 직접 받은 앱이 「응용 프로그램」 폴더에 있으면 설치가 멈춤. 앱을 끝내고 휴지통으로 옮긴 뒤 다시 설치함. 설정은 남음
@@ -83,7 +83,7 @@ Invoke-RestMethod -Uri https://get.scoop.sh | Invoke-Expression
 ```powershell
 scoop install git
 scoop bucket add hossam https://github.com/leekh4232/scoop-bucket
-scoop install hossam/hossam-site-manager
+scoop install hossam/mallang-site-manager
 ```
 
 직접 받은 앱을 쓰고 있었다면 앱을 끝내고 Scoop으로 설치한 뒤 이전 파일을 지움. 설정은 그대로 이어짐. 자동 시작과 AI(MCP) 등록은 새 앱에서 다시 함
@@ -91,25 +91,25 @@ scoop install hossam/hossam-site-manager
 ### 업데이트와 삭제
 
 - 맥 업데이트: 앱 안의 자동 업데이트
-- 맥 삭제: `brew uninstall --cask hossam-site-manager`
+- 맥 삭제: `brew uninstall --cask mallang-site-manager`
 - 윈도우에서 앱 끝내기: 창을 닫아도 트레이에 남으므로 트레이 아이콘을 오른쪽 클릭해 「모두 끄고 종료」 선택. 켜져 있으면 Scoop의 업데이트와 삭제가 멈춤
-- 윈도우 업데이트: 앱을 완전히 끝낸 뒤 `scoop update`, `scoop update hossam-site-manager` 실행. Scoop으로 설치한 앱은 앱 안에서 새 버전만 알리고 자동으로 바꾸지 않음
-- 윈도우 삭제: `scoop uninstall hossam-site-manager`
+- 윈도우 업데이트: 앱을 완전히 끝낸 뒤 `scoop update`, `scoop update mallang-site-manager` 실행. Scoop으로 설치한 앱은 앱 안에서 새 버전만 알리고 자동으로 바꾸지 않음
+- 윈도우 삭제: `scoop uninstall mallang-site-manager`
 
 지우기 전에 자동 시작과 AI(MCP) 등록을 끄고 앱을 끝냄. 설정은 지워지지 않음
 
 ### 맥에서 직접 내려받기
 
-[릴리스 페이지](https://github.com/leekh4232/hossam-site-manager/releases/latest)에서 내려받습니다.
+[릴리스 페이지](https://github.com/leekh4232/mallang-site-manager/releases/latest)에서 내려받습니다.
 
-- `hossam-site-manager-macos-arm64.zip`을 풀어 앱을 응용 프로그램 폴더로 옮깁니다. 다른 곳에 두면 자동 업데이트가 안 될 수 있습니다.
+- `mallang-site-manager-macos-arm64.zip`을 풀어 앱을 응용 프로그램 폴더로 옮깁니다. 다른 곳에 두면 자동 업데이트가 안 될 수 있습니다.
 - 처음 열 때 맥이 막으면 시스템 설정의 「개인정보 보호 및 보안」에서 「그래도 열기」를 누릅니다.
 - Apple 칩(M1 이후) 맥에서만 실행됩니다.
 
 ### 윈도우에서 직접 내려받기
 
 - 0.6.1부터 윈도우용도 맥과 같은 Rust·Qt 판으로 나옵니다.
-- `hossam-site-manager-windows-x64.zip`을 풀어 `Hossam Site Manager` 폴더를 원하는 곳에 두고 안에 있는 `Hossam Site Manager.exe`를 실행합니다.
+- `mallang-site-manager-windows-x64.zip`을 풀어 `mallang-site-manager` 폴더를 원하는 곳에 두고 안에 있는 `mallang-site-manager-window.exe`를 실행합니다.
 - SmartScreen 창이 뜨면 「추가 정보」를 누른 뒤 「실행」을 누릅니다.
 - 윈도우 11 x64에서 시험했습니다. 처음 실행하면 트레이 아이콘이 작업 표시줄의 숨겨진 아이콘(^) 안에 들어갑니다.
 
@@ -168,10 +168,10 @@ scoop install hossam/hossam-site-manager
 | `cert_forget` | 목록에서 빼기. `trash=true`면 파일도 휴지통으로 옮기기 | `cert`*, `trash`, `force` |
 
 ```bash
-hsm ca_create name=my-ca dir=/Users/me/certs
-hsm cert_issue ca=/Users/me/certs/my-ca.crt name=local dir=/Users/me/certs 'hosts=["localhost","127.0.0.1","192.168.0.1~254"]' site=blog
-hsm ca_trust ca=/Users/me/certs/my-ca.crt on=true
-hsm cert_forget cert=/Users/me/certs/local.crt trash=true
+mallang-site-manager ca_create name=my-ca dir=/Users/me/certs
+mallang-site-manager cert_issue ca=/Users/me/certs/my-ca.crt name=local dir=/Users/me/certs 'hosts=["localhost","127.0.0.1","192.168.0.1~254"]' site=blog
+mallang-site-manager ca_trust ca=/Users/me/certs/my-ca.crt on=true
+mallang-site-manager cert_forget cert=/Users/me/certs/local.crt trash=true
 ```
 
 윈도우 PowerShell 5에서는 JSON의 큰따옴표 앞에 `\`를 붙입니다. 예: `'hosts=[\"localhost\"]'`
@@ -202,7 +202,7 @@ Apache는 Homebrew 위치에서 찾습니다. 다른 곳에 설치했으면 `con
 
 ## 도움말 메뉴
 
-「도움말」 메뉴의 「사용법」을 누르면 [사용법 페이지](https://hossam.kr/apps/hossam-site-manager/manual.html)가 기본 브라우저에서 열립니다. 0.11.0부터 있습니다.
+「도움말」 메뉴의 「사용법」을 누르면 [사용법 페이지](https://hossam.kr/apps/mallang-site-manager/manual.html)가 기본 브라우저에서 열립니다. 0.11.0부터 있습니다.
 
 - **맥**: 관리 창을 앞에 두었을 때 화면 맨 위 메뉴 막대
 - **윈도우**: 관리 창 위쪽 메뉴 막대
@@ -216,7 +216,7 @@ Apache는 Homebrew 위치에서 찾습니다. 다른 곳에 설치했으면 `con
 - **앱 종료**: 트레이 아이콘만 없앱니다. 사이트는 계속 열려 있습니다. 문제 알림은 오지 않습니다.
 - **모두 끄고 종료**: 관리자와 모든 사이트를 끄고 앱도 끝냅니다. 「로그인할 때 자동 시작」을 켜 두었으면 다음 로그인 때 다시 열립니다.
 
-사이트에 문제가 생기면 아이콘에 빨간 점이 붙고 알림이 한 번 뜹니다. 사이트를 돌리는 관리자가 꺼졌을 때도 알리며, 알림이나 관리 창의 「다시 켜기」를 누르면 다시 켭니다. 관리 창을 보고 있을 때는 알림을 띄우지 않습니다. 맥에서 알림이 보이지 않으면 시스템 설정의 「알림」에서 Hossam Site Manager를 허용합니다.
+사이트에 문제가 생기면 아이콘에 빨간 점이 붙고 알림이 한 번 뜹니다. 사이트를 돌리는 관리자가 꺼졌을 때도 알리며, 알림이나 관리 창의 「다시 켜기」를 누르면 다시 켭니다. 관리 창을 보고 있을 때는 알림을 띄우지 않습니다. 맥에서 알림이 보이지 않으면 시스템 설정의 「알림」에서 말랑말랑 Site Manager를 허용합니다.
 
 ## 자동 업데이트
 
@@ -227,33 +227,33 @@ Apache는 Homebrew 위치에서 찾습니다. 다른 곳에 설치했으면 `con
 관리 창 아래쪽의 「MCP 등록」을 누르고 등록할 프로그램을 골라 「등록」을 누릅니다. 사이트의 비밀번호 보호는 AI가 바꿀 수 없고 관리 창에서만 바꿉니다. HTTPS 인증서 작업은 [AI가 모두 할 수 있습니다](#ai와-명령으로-인증서-다루기).
 
 - 이 컴퓨터에 설치된 Claude Code와 Codex를 찾아 체크 상자로 보여 줍니다. 설치되어 있지 않은 프로그램은 흐리게 나오며, 설치한 뒤 창을 다시 열면 고를 수 있습니다.
-- 각 프로그램의 명령(`claude mcp add --scope user`, `codex mcp add`)으로 사용자 범위에 `hsm`이라는 이름으로 등록합니다. 설정 파일의 다른 항목은 건드리지 않습니다.
-- 등록하는 명령은 지금 실행 중인 앱 안의 `hsm` 실행 파일과 `mcp`입니다. 앱을 다른 폴더로 옮겼으면 다시 등록합니다.
+- 각 프로그램의 명령(`claude mcp add --scope user`, `codex mcp add`)으로 사용자 범위에 `mallang-site-manager`라는 이름으로 등록합니다. 설정 파일의 다른 항목은 건드리지 않습니다.
+- 등록하는 명령은 지금 실행 중인 앱 안의 `mallang-site-manager` 실행 파일과 `mcp`입니다. 앱을 다른 폴더로 옮겼으면 다시 등록합니다.
 - 같은 이름이 이미 있으면 상태를 보여 줍니다. 같은 명령이면 「이미 등록됨」으로 넘어가고, 다른 명령이면 바꿀지 먼저 묻습니다.
 - 결과는 프로그램마다 성공과 실패, 오류 한 줄로 나옵니다.
 - 소스로 실행 중일 때는 등록하지 않습니다. 설치한 앱에서 등록합니다.
 
-등록한 뒤에는 이미 열려 있는 Claude Code와 Codex를 새로 시작해야 `hsm` 도구가 보입니다. Claude Code는 새 세션에서 `/mcp`로, Codex는 `codex mcp list`로 등록을 확인합니다. Codex 데스크톱 앱과 VS Code 확장도 같은 설정(`~/.codex/config.toml`)을 읽으므로 다시 시작합니다.
+등록한 뒤에는 이미 열려 있는 Claude Code와 Codex를 새로 시작해야 `mallang-site-manager` 도구가 보입니다. Claude Code는 새 세션에서 `/mcp`로, Codex는 `codex mcp list`로 등록을 확인합니다. Codex 데스크톱 앱과 VS Code 확장도 같은 설정(`~/.codex/config.toml`)을 읽으므로 다시 시작합니다.
 
 터미널에서 직접 등록하려면 쓰는 AI 프로그램에 맞는 명령을 한 번 실행합니다.
 
 Claude Code:
 
 ```bash
-claude mcp add --scope user hsm -- "/Applications/Hossam Site Manager.app/Contents/MacOS/hsm" mcp
+claude mcp add --scope user mallang-site-manager -- "/Applications/mallang-site-manager.app/Contents/MacOS/mallang-site-manager" mcp
 ```
 
 Codex:
 
 ```bash
-codex mcp add hsm -- "/Applications/Hossam Site Manager.app/Contents/MacOS/hsm" mcp
+codex mcp add mallang-site-manager -- "/Applications/mallang-site-manager.app/Contents/MacOS/mallang-site-manager" mcp
 ```
 
-윈도우에서는 따옴표 안의 경로를 프로그램 폴더에 있는 `hsm.exe`로 바꿉니다.
+윈도우에서는 따옴표 안의 경로를 프로그램 폴더에 있는 `mallang-site-manager.exe`로 바꿉니다.
 
 ## 명령
 
-위 경로의 `hsm`을 터미널에서 실행하면 창 없이도 관리할 수 있습니다. `hsm help`에 모든 명령과 설정 항목이 나옵니다.
+위 경로의 `mallang-site-manager`를 터미널에서 실행하면 창 없이도 관리할 수 있습니다. `mallang-site-manager help`에 모든 명령과 설정 항목이 나옵니다.
 
 ## 앱 조건
 
@@ -299,7 +299,7 @@ TypeScript 프로젝트는 두 방법으로 실행합니다.
 
 ## 데이터 폴더
 
-맥은 `~/Library/Application Support/hossam-site-manager`, 윈도우는 `%APPDATA%\hossam-site-manager`입니다.
+맥은 `~/Library/Application Support/mallang-site-manager`, 윈도우는 `%APPDATA%\mallang-site-manager`입니다.
 
 - `sites.json`: 사이트 설정입니다. 비밀번호는 해시로만 저장합니다.
 - `sites.json.bak`: 마지막으로 잘 저장한 사이트 설정의 사본입니다. `sites.json`이 깨지거나 없어지면 이 사본에서 되살리고 창에 알립니다. 깨진 원본은 `sites.json.broken-<시각>`으로 남깁니다.
@@ -310,7 +310,7 @@ TypeScript 프로젝트는 두 방법으로 실행합니다.
 
 ## 개발
 
-`rust/`에는 관리자, 명령, MCP, 트레이를 맡는 Rust 프로그램 `hsm`이 있고, `window/`에는 C++ Qt Widgets로 만든 관리 창이 있습니다. 둘을 따로 빌드한 뒤 앱 하나로 묶습니다. 아래는 맥 기준입니다.
+`rust/`에는 관리자, 명령, MCP, 트레이를 맡는 Rust 프로그램 `mallang-site-manager`가 있고, `window/`에는 C++ Qt Widgets로 만든 관리 창이 있습니다. 둘을 따로 빌드한 뒤 앱 하나로 묶습니다. 아래는 맥 기준입니다.
 
 Rust stable, CMake 3.21 이상, Qt 6.12.1이 필요합니다. Qt 설치 방법은 `window/README.md`에 있습니다.
 
@@ -318,7 +318,7 @@ Rust stable, CMake 3.21 이상, Qt 6.12.1이 필요합니다. Qt 설치 방법�
 cargo build --release --manifest-path rust/Cargo.toml
 cmake -S window -B build/window -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_PREFIX_PATH=$HOME/Qt/6.12.1/macos
 cmake --build build/window
-window/tools/package_mac.sh $HOME/Qt/6.12.1/macos "build/window/Hossam Site Manager.app" rust/target/release/hsm
+window/tools/package_mac.sh $HOME/Qt/6.12.1/macos build/window/mallang-site-manager-window.app rust/target/release/mallang-site-manager
 ```
 
 마지막 명령이 `dist` 폴더에 앱을 묶고, 명령을 실행한 폴더에 릴리스용 zip을 만듭니다.
@@ -327,7 +327,7 @@ window/tools/package_mac.sh $HOME/Qt/6.12.1/macos "build/window/Hossam Site Mana
 cargo test --release --manifest-path rust/Cargo.toml
 ```
 
-인증서 도구는 `python3 rust/tests/certs_e2e.py rust/target/release/hsm`으로 확인합니다(맥). 임시 폴더에서 돌며, 치운 시험 파일은 휴지통에 남습니다.
+인증서 도구는 `python3 rust/tests/certs_e2e.py rust/target/release/mallang-site-manager`로 확인합니다(맥). 임시 폴더에서 돌며, 치운 시험 파일은 휴지통에 남습니다.
 
 관리 창의 자동 시험을 돌리는 방법은 `window/README.md`의 「자동 시험」에 있습니다.
 

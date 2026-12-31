@@ -12,6 +12,7 @@
 #include <QStandardPaths>
 #include <QTcpSocket>
 #include <QThread>
+#include <cstdio>
 
 #ifdef Q_OS_WIN
 #define NOMINMAX
@@ -97,8 +98,8 @@ QStringList keysInOrder(const QByteArray &raw, const QString &key) {
     return out;
 }
 
-// hsm 을 명령으로 부름. 실패하면 표준 오류의 글
-void runHsm(const QStringList &args) {
+// hsm 을 명령으로 부름. 실패하면 표준 오류의 글. 돌려주는 값은 종료 코드(0 이나 expected)
+int runHsm(const QStringList &args, int expected = 0) {
     QProcess p;
     p.setProgram(Backend::hsmPath());
     p.setArguments(args);
@@ -109,12 +110,13 @@ void runHsm(const QStringList &args) {
 #endif
     p.start();
     if (!p.waitForStarted())
-        throw HsmError(QStringLiteral("hsm 을 실행하지 못함: %1").arg(QDir::toNativeSeparators(Backend::hsmPath())));
+        throw HsmError(QStringLiteral("관리자를 실행하지 못함: %1").arg(QDir::toNativeSeparators(Backend::hsmPath())));
     p.waitForFinished(-1);
-    if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) {
+    if (p.exitStatus() != QProcess::NormalExit || (p.exitCode() != 0 && p.exitCode() != expected)) {
         QString err = QString::fromUtf8(p.readAllStandardError()).trimmed();
         throw HsmError(err.isEmpty() ? firstLine(QString::fromUtf8(p.readAllStandardOutput())) : err);
     }
+    return p.exitCode();
 }
 
 void until(const std::function<bool()> &ok, int seconds, const QString &message) {
@@ -135,6 +137,24 @@ QStringList strings(const QJsonValue &v) {
 }
 }
 
+// 0.12.5 까지의 데이터 폴더 이름
+static const QString OLD_DATA = QStringLiteral("hossam-site-manager");
+
+bool Backend::settle(bool stay) {
+    if (!frozen())
+        return false;
+    try {
+        if (!stay && QCoreApplication::applicationDirPath().contains("Hossam Site Manager")
+            && runHsm({"__relocate", QString::number(QCoreApplication::applicationPid())}, 3) == 3)
+            return true;
+        if (QDir(dataDir()).dirName() == OLD_DATA)
+            runHsm({"__migrate"});
+    } catch (const HsmError &e) {
+        std::fprintf(stderr, "%s\n", e.what());  // 지금 자리에서 그대로 씀
+    }
+    return false;
+}
+
 QString Backend::dataDir() {
     QString given = qEnvironmentVariable("HSM_DATA_DIR");
     if (!given.isEmpty())
@@ -143,10 +163,12 @@ QString Backend::dataDir() {
     QString base = qEnvironmentVariable("APPDATA");
     if (base.isEmpty())
         base = QDir::homePath() + "/AppData/Roaming";
-    return QDir::cleanPath(base + "/hossam-site-manager");
 #else
-    return QDir::homePath() + "/Library/Application Support/hossam-site-manager";
+    QString base = QDir::homePath() + "/Library/Application Support";
 #endif
+    // 옛 폴더를 옮기지 못했으면 그대로 씀(rust/hsm/src/util.rs 의 data 와 같은 기준)
+    const QString now = QDir::cleanPath(base + "/mallang-site-manager"), old = QDir::cleanPath(base + "/" + OLD_DATA);
+    return !QFileInfo::exists(now) && QFileInfo(old).isDir() ? old : now;
 }
 
 QString Backend::hsmPath() {
@@ -154,9 +176,9 @@ QString Backend::hsmPath() {
     if (!given.isEmpty())
         return given;
 #ifdef Q_OS_WIN
-    return QCoreApplication::applicationDirPath() + "/hsm.exe";
+    return QCoreApplication::applicationDirPath() + "/mallang-site-manager.exe";
 #else
-    return QCoreApplication::applicationDirPath() + "/hsm";
+    return QCoreApplication::applicationDirPath() + "/mallang-site-manager";
 #endif
 }
 

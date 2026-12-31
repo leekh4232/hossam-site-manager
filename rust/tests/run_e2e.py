@@ -1,6 +1,6 @@
 """tests/test_e2e.py 를 Rust 실행 파일로 돌림. 맥 전용, Caddy·Flask 를 내려받으므로 인터넷이 필요함.
 
-    python3 rust/tests/run_e2e.py rust/target/release/hsm
+    python3 rust/tests/run_e2e.py rust/target/release/mallang-site-manager
 
 시험 파일은 고치지 않고, 임시 폴더에 복사하며 `python -m hsm` 을 Rust 실행 파일로, 포트를 4690·24911·24912 로 바꿈
 (다른 작업이 Python 판 시험에 4590·24801 을 쓸 수 있음). 임시 HOME 을 쓰고, MCP 등록 설정을 실제 프로필에

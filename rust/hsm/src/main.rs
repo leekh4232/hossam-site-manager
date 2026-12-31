@@ -13,6 +13,7 @@ mod detect;
 mod editor;
 mod httpdconf;
 mod issue;
+mod legacy;
 mod manager;
 mod mcp;
 mod mcp_setup;

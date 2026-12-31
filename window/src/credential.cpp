@@ -10,6 +10,7 @@
 
 namespace {
 // 다른 Hossam 앱과 겹치지 않는 이 앱만의 이름. 토큰을 함께 쓰면 갱신할 때 서로 무효가 됨
+// 저장된 로그인을 이어 쓰도록 이름을 바꾸지 않음
 const QString SERVICE = QStringLiteral("io.github.leekh4232.hossam-site-manager.feedback");
 const QString ACCOUNT = QStringLiteral("github");
 

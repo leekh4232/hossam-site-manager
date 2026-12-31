@@ -1,4 +1,4 @@
-# Hossam Site Manager 관리 창(C++ Qt)
+# 말랑말랑 Site Manager 관리 창(C++ Qt)
 
 관리 창을 Python + PySide6 에서 C++ Qt Widgets 로 옮긴 것이다. 열 때만 뜨고 닫으면 프로세스가 끝난다. 사이트 관리, 명령, MCP, 트레이는 늘 떠 있는 `hsm`(Rust, `rust/`)이 맡는다.
 
@@ -42,7 +42,7 @@ Visual Studio 2022 의 C++ 빌드 도구가 필요하다. 이 판의 aqtinstall 
 ```sh
 cmake -S window -B build/window -DCMAKE_PREFIX_PATH=$HOME/Qt/6.12.1/macos -DCMAKE_BUILD_TYPE=Release
 cmake --build build/window -j8
-# 맥: build/window/Hossam Site Manager.app, Windows: build/window/Release/Hossam Site Manager.exe
+# 맥: build/window/mallang-site-manager-window.app, Windows: build/window/Release/mallang-site-manager-window.exe
 ```
 
 - 버전은 `hsm/__init__.py` 의 `__version__` 을 읽는다. 창은 실행 중에는 `list` 답의 `version` 을 보인다
@@ -59,8 +59,8 @@ cmake --build build/window -j8
 
 | 환경 변수 | 뜻 |
 |---|---|
-| `HSM_DATA_DIR` | 데이터 폴더. 없으면 맥 `~/Library/Application Support/hossam-site-manager`, Windows `%APPDATA%\hossam-site-manager` |
-| `HSM_EXE` | 부를 `hsm`. 없으면 창 실행 파일과 같은 폴더의 `hsm`(`hsm.exe`). 개발 중에는 `window/dev/hsm_shim.py` |
+| `HSM_DATA_DIR` | 데이터 폴더. 없으면 맥 `~/Library/Application Support/mallang-site-manager`, Windows `%APPDATA%\mallang-site-manager` |
+| `HSM_EXE` | 부를 `hsm`. 없으면 창 실행 파일과 같은 폴더의 `mallang-site-manager`(`mallang-site-manager.exe`). 개발 중에는 `window/dev/hsm_shim.py` |
 
 ## 개발 중 확인
 
@@ -70,7 +70,7 @@ cmake --build build/window -j8
 mkdir -p /tmp/hsm-dev/home /tmp/hsm-dev/data
 echo '{"port": 4597, "httpd": "/nonexistent/httpd"}' > /tmp/hsm-dev/data/config.json   # 실제 Apache 를 읽지 않게 함
 export HOME=/tmp/hsm-dev/home HSM_DATA_DIR=/tmp/hsm-dev/data HSM_EXE=$PWD/window/dev/hsm_shim.py
-"build/window/Hossam Site Manager.app/Contents/MacOS/Hossam Site Manager"
+"build/window/mallang-site-manager.app/Contents/MacOS/mallang-site-manager-window"
 window/dev/hsm_shim.py manager stop   # 끝나면 관리자를 끔
 ```
 
@@ -93,7 +93,7 @@ python3 window/tools/compare.py /tmp/shots/py /tmp/shots/cpp /tmp/shots/diff   #
 `hsm-window-routes` 는 창의 Backend 로 묶은 `hsm` 의 새 HTTP 경로(autostart_state, tray_show, detect, host_check, php_schema, mcp_targets, update_check·job·cancel·error, list 의 autostart)를 불러 「통과·실패」를 찍는다. 컴퓨터를 바꾸는 경로는 부르지 않는다.
 
 ```sh
-HSM_EXE="<묶음>/Contents/MacOS/hsm" HSM_DATA_DIR=<격리 데이터> build/window/hsm-window-routes <사이트 폴더>
+HSM_EXE="<묶음>/Contents/MacOS/mallang-site-manager" HSM_DATA_DIR=<격리 데이터> build/window/hsm-window-routes <사이트 폴더>
 ```
 
 ### 실제 연결 확인
@@ -125,19 +125,19 @@ ctest --test-dir build/window --output-on-failure
 cargo build --release --manifest-path rust/Cargo.toml
 cmake -S window -B build/window -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_PREFIX_PATH=$HOME/Qt/6.12.1/macos
 cmake --build build/window
-window/tools/package_mac.sh $HOME/Qt/6.12.1/macos "build/window/Hossam Site Manager.app" rust/target/release/hsm
+window/tools/package_mac.sh $HOME/Qt/6.12.1/macos "build/window/mallang-site-manager-window.app" rust/target/release/mallang-site-manager
 ```
 
 ```powershell
 # Windows: MSVC 개발자 셸에서
 cmake -S window -B build/window -DCMAKE_PREFIX_PATH=C:\Qt\6.12.1\msvc2022_64
 cmake --build build/window --config Release
-window/tools/package_windows.ps1 -Qt C:\Qt\6.12.1\msvc2022_64 -Window "build/window/Release/Hossam Site Manager.exe" -Hsm rust/target/release/hsm.exe
+window/tools/package_windows.ps1 -Qt C:\Qt\6.12.1\msvc2022_64 -Window "build/window/Release/mallang-site-manager-window.exe" -Hsm rust/target/release/mallang-site-manager.exe
 ```
 
-- 묶음 안 위치는 `PORTING.md` 「묶음 안 위치」를 따른다(맥 `Contents/MacOS/hsm`·`Contents/MacOS/Hossam Site Manager`·`Contents/Resources/hsm/assets`, Windows `hsm.exe`·`hsm-background.exe`·`Hossam Site Manager.exe`·`hsm\assets`)
-- zip 이름(`hossam-site-manager-macos-arm64.zip`, `hossam-site-manager-windows-x64.zip`)과 안의 경로는 0.5.0 의 자동 업데이트(`hsm/update.py`)가 확인하므로 바꾸지 않는다. 맥은 `Hossam Site Manager.app/Contents/MacOS/hsm`, Windows 는 `Hossam Site Manager/Hossam Site Manager.exe` 가 zip 안에 있어야 한다
-- 번들 ID(`io.github.leekh4232.hossam-site-manager`), 이름, 아이콘은 0.5.0 과 같다
+- 묶음 안 위치는 `PORTING.md` 「묶음 안 위치」를 따른다(맥 `Contents/MacOS/mallang-site-manager`·`Contents/MacOS/mallang-site-manager-window`·`Contents/Resources/hsm/assets`, Windows `mallang-site-manager.exe`·`mallang-site-manager-background.exe`·`mallang-site-manager-window.exe`·`hsm\assets`)
+- 릴리스 파일은 `mallang-site-manager-macos-arm64.zip`, `mallang-site-manager-windows-x64.zip` 이다. 0.12.5 까지의 자동 업데이트는 `hossam-site-manager-macos-arm64.zip`(안에 `Hossam Site Manager.app/Contents/MacOS/hsm`)과 `hossam-site-manager-windows-x64.zip`(안에 `Hossam Site Manager/Hossam Site Manager.exe`)을 찾으므로 같은 앱을 그 이름으로도 묶는다
+- 번들 ID(`io.github.leekh4232.hossam-site-manager`)와 자격 증명 이름은 알림 권한과 로그인이 이어지게 바꾸지 않는다
 - 맥: `macdeployqt` 뒤 쓰지 않는 플러그인(맥 스타일, gif·ico·jpeg, svg 아이콘, 네트워크 정보)과 QtSvg 를 빼고 arm64 만 남긴 뒤 임시 서명한다. 남는 것은 QtCore·QtGui·QtWidgets·QtNetwork·QtDBus(QtGui 가 링크함)와 cocoa 플랫폼 플러그인 하나
 - Windows: `windeployqt` 뒤 스타일·이미지 형식·아이콘 엔진·네트워크 정보·generic 플러그인, 번역, Qt6Svg, 소프트웨어 OpenGL, D3D 컴파일러를 뺀다. MSVC 실행 라이브러리 세 개(vcruntime140, vcruntime140_1, msvcp140)를 폴더에 넣는다
 

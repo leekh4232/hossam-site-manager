@@ -351,7 +351,7 @@ pub fn console_is_ours() -> bool {
     !user.is_empty() && user.eq_ignore_ascii_case(&std::env::var("USERNAME").unwrap_or_default())
 }
 
-/// 맨 앞 창이 관리 창 프로세스(Hossam Site Manager.exe)의 것인지
+/// 맨 앞 창이 관리 창 프로세스의 것인지
 pub fn window_active() -> bool {
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
     unsafe {
@@ -369,7 +369,7 @@ pub fn window_active() -> bool {
         let mut size = name.len() as u32;
         let ok = QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut size) != 0;
         CloseHandle(process);
-        ok && String::from_utf16_lossy(&name[..size as usize]).rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case("Hossam Site Manager.exe"))
+        ok && String::from_utf16_lossy(&name[..size as usize]).rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case(crate::client::WINDOW))
     }
 }
 

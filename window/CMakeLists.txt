@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.21)
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../hsm/__init__.py" _version REGEX "__version__ = ")
 string(REGEX REPLACE ".*\"(.+)\".*" "\\1" HSM_VERSION "${_version}")
 
-project(HossamSiteManagerWindow VERSION ${HSM_VERSION} LANGUAGES CXX)
+project(MallangSiteManagerWindow VERSION ${HSM_VERSION} LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -53,17 +53,25 @@ elseif(WIN32)
     target_link_libraries(hsm_window_core PRIVATE advapi32)
 endif()
 
-set(NAME "Hossam Site Manager")
+set(NAME "mallang-site-manager")
 qt_add_executable(hsm_window WIN32 MACOSX_BUNDLE src/main.cpp "${CMAKE_CURRENT_BINARY_DIR}/window.qrc")
-set_target_properties(hsm_window PROPERTIES OUTPUT_NAME "${NAME}")
+set_target_properties(hsm_window PROPERTIES OUTPUT_NAME "${NAME}-window")
 target_link_libraries(hsm_window PRIVATE hsm_window_core)
 
 if(APPLE)
     set(MACOSX_BUNDLE_ICON_FILE icon.icns)
     set_source_files_properties("${ASSETS}/icon.icns" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     target_sources(hsm_window PRIVATE "${ASSETS}/icon.icns")
+    # Finder 와 메뉴에 보이는 한글 이름. 파일 이름은 NAME 그대로임
+    foreach(_lang ko en)
+        set(_strings "${CMAKE_CURRENT_BINARY_DIR}/${_lang}.lproj/InfoPlist.strings")
+        configure_file(InfoPlist.strings "${_strings}" COPYONLY)
+        set_source_files_properties("${_strings}" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/${_lang}.lproj")
+        target_sources(hsm_window PRIVATE "${_strings}")
+    endforeach()
     set_target_properties(hsm_window PROPERTIES
         MACOSX_BUNDLE_BUNDLE_NAME "${NAME}"
+        # 알림 권한과 설정이 이어지게 바꾸지 않음
         MACOSX_BUNDLE_GUI_IDENTIFIER io.github.leekh4232.hossam-site-manager
         MACOSX_BUNDLE_BUNDLE_VERSION "${HSM_VERSION}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${HSM_VERSION}"

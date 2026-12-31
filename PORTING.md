@@ -83,7 +83,7 @@ GitHub Actions 의 `macos-latest`·`windows-latest` 에는 rustup 이 이미 있
 
 ```sh
 cd rust
-cargo build --release                                   # rust/target/release/hsm
+cargo build --release                                   # rust/target/release/mallang-site-manager
 cargo test --release                                    # 단위 시험
 cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코드 컴파일 확인
 ```
@@ -95,8 +95,8 @@ cargo check --release --target x86_64-pc-windows-msvc   # 맥에서 Windows 코�
 - 자동 시작을 임시 HOME 으로 시험하면 launchd 가 띄운 관리자는 실제 HOME 을 써서 `autostart_state` 가 false 로 나옴(Python 판과 같은 한계)
 
 ```sh
-python3 rust/tests/run_e2e.py rust/target/release/hsm          # tests/test_e2e.py 를 Rust 실행 파일로(포트 4690, MCP 포함)
-python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <이름>   # 트레이 + 사이트 3개의 상주 메모리
+python3 rust/tests/run_e2e.py rust/target/release/mallang-site-manager          # tests/test_e2e.py 를 Rust 실행 파일로(포트 4690, MCP 포함)
+python3 rust/tests/measure_memory.py rust/target/release/mallang-site-manager <남길 폴더> <이름>   # 트레이 + 사이트 3개의 상주 메모리
 ```
 
 ## 구조
@@ -110,14 +110,15 @@ python3 rust/tests/measure_memory.py rust/target/release/hsm <남길 폴더> <�
 
 ### 묶음 안 위치
 
-| 파일 | 맥(`Hossam Site Manager.app/Contents/`) | Windows(`Hossam Site Manager\`) |
+| 파일 | 맥(`mallang-site-manager.app/Contents/`) | Windows(`mallang-site-manager\`) |
 |---|---|---|
-| 관리자·명령·MCP | `MacOS/hsm` | `hsm.exe`(콘솔용) |
-| 자동 시작용 | 없음 | `hsm-background.exe`(창 없음. `hsm.exe run` 을 콘솔 창 없이 띄우고 기다림) |
-| 관리 창 | `MacOS/Hossam Site Manager` | `Hossam Site Manager.exe` |
+| 관리자·명령·MCP | `MacOS/mallang-site-manager` | `mallang-site-manager.exe`(콘솔용) |
+| 자동 시작용 | 없음 | `mallang-site-manager-background.exe`(창 없음. 관리자를 콘솔 창 없이 띄우고 기다림) |
+| 관리 창 | `MacOS/mallang-site-manager-window` | `mallang-site-manager-window.exe` |
 | 사이트용 자산 | `Resources/hsm/assets/` | `hsm\assets\` |
 
-- `hsm mcp` 로 등록된 AI 연결이 `MacOS/hsm` 경로를 가리키므로 이 위치는 바꾸지 않음
+- 등록된 AI 연결이 관리자 실행 파일의 경로를 가리키므로 이 위치는 바꾸지 않음
+- 0.12.5 까지의 묶음 이름과 위치는 `rust/hsm/src/legacy.rs` 가 이어 씀
 - 자산 폴더는 `util::assets()` 가 찾음. 묶음 안에 없으면(개발 중) 저장소의 `hsm/assets`
 - 트레이 아이콘(`icon.png`, `icon.ico`)은 실행 파일에 넣음(`include_bytes!`)
 

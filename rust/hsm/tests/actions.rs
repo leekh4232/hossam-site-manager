@@ -93,7 +93,7 @@ fn apache_service() {
     e.hsm(&["manager", "stop"]);
 
     // 보통 권한으로 켠 관리자. runas 는 환경 변수를 넘긴다는 약속이 없어 파일에 적음
-    let exe = env!("CARGO_BIN_EXE_hsm");
+    let exe = env!("CARGO_BIN_EXE_mallang-site-manager");
     e.put("limited.cmd", &format!("@set HSM_DATA_DIR={}\r\n@set HSM_NO_TRAY=1\r\n@set https_proxy=http://127.0.0.1:9\r\n@\"{exe}\" run > \"{}\" 2>&1\r\n", e.path("data").replace('/', "\\"), e.path("limited.log").replace('/', "\\")));
     println!("{}", ok("runas", &["/trustlevel:0x20000", &e.path("limited.cmd").replace('/', "\\")]));
     until("보통 권한의 관리자", || up(&e));

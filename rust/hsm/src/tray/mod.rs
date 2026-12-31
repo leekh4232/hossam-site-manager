@@ -14,7 +14,7 @@ mod windows;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-pub const TITLE: &str = "Hossam Site Manager";
+pub const TITLE: &str = "말랑말랑 Site Manager";
 /// 문제 있음 표시의 빨간 점(gui.py 의 RED, #e5534b)
 pub const RED: (u8, u8, u8) = (0xe5, 0x53, 0x4b);
 #[cfg(target_os = "macos")]

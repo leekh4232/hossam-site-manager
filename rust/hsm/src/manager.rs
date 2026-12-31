@@ -853,6 +853,7 @@ pub fn start() {
     }
     std::thread::spawn(watch_code);
     std::thread::spawn(watch_php_logs);
+    crate::legacy::update_apache();
     if let Err(e) = apache::hide_in_vhosts() {
         eprintln!("가상 호스트에 숨김 규칙을 넣지 못함: {e}");
     }
@@ -872,6 +873,7 @@ pub fn start() {
         Ok(spec) => CADDY.start(spec, Arc::new(caddy_started)),
         Err(e) => *M.caddy_error.lock().unwrap() = Some(e.0),
     }
+    crate::legacy::finish();
 }
 
 /// 모든 앱과 Caddy 를 끔

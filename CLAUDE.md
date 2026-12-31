@@ -1,4 +1,4 @@
-# hossam-site-manager 작업 지침
+# mallang-site-manager 작업 지침
 
 이 저장소에서 일하는 AI와 사람이 지킬 규칙임. 빌드와 배포 방법은 README의 「개발」 절, 윈도우 쪽은 `WINDOWS-HANDOFF.md`와 `window/WINDOWS.md`에 있음
 
@@ -26,7 +26,7 @@ GitHub Actions(`.github/workflows/build.yml`)는 push한 커밋 메시지에 `bu
 1. `hsm/__init__.py`의 `__version__`, `rust/hsm/Cargo.toml`의 `version`, `rust/Cargo.lock`의 hsm 버전을 같은 번호로 올림. 태그 빌드가 앞의 두 값을 태그와 견줌
 2. 마지막 커밋 메시지에 `build`를 넣음(예: `버전 0.6.1 build`)
 3. 브랜치와 태그를 한 명령으로 함께 push함: `git push --atomic origin main v0.6.1`
-4. 릴리스 워크플로가 끝나면 릴리스에 맥 zip(`hossam-site-manager-macos-arm64.zip`)과 윈도우 zip(`hossam-site-manager-windows-x64.zip`)이 붙었는지 봄
+4. 릴리스 워크플로가 끝나면 릴리스에 맥 zip과 윈도우 zip이 두 이름(`mallang-site-manager-*`, `hossam-site-manager-*`)으로 모두 4개 붙었는지 봄
 5. 릴리스에 `latest.json`이 붙었는지 봄. 앱의 업데이트 확인이 이 파일만 읽으므로 없으면 새 버전을 찾지 못함. 워크플로가 함께 올림. 릴리스 글을 나중에 손으로 고치면 목록 파일의 바뀐 점과 어긋나므로 아래로 다시 만들어 올림
 
 ```sh
@@ -46,7 +46,7 @@ gh release upload v0.6.1 릴리스폴더/latest.json --clobber
 
 - `build.yml` 맨 위 `RELEASE_WINDOWS`가 `"true"`면 윈도우 zip도 릴리스에 붙고, 윈도우 빌드가 실패하면 릴리스도 멈춤
 - `"false"`면 윈도우 zip은 아티팩트로만 올라가고 맥 릴리스만 나감
-- zip 이름과 zip 안의 맨 위 폴더 이름(`Hossam Site Manager`)은 바꾸지 않음. 0.5.0의 자동 업데이트가 이 이름으로 찾음
+- `hossam-site-manager-*.zip`과 그 안의 맨 위 폴더 이름(`Hossam Site Manager`)은 0.12.5까지의 자동 업데이트가 찾으므로 빼거나 바꾸지 않음. 새 앱은 `mallang-site-manager-*.zip`을 받음
 
 ## 시험
 
@@ -61,5 +61,5 @@ gh release upload v0.6.1 릴리스폴더/latest.json --clobber
 고칠 두 곳과 똘똘이에게 넘길 한 곳은 아래와 같음
 
 - README.md: 저장소 맨 위의 `README.md`
-- 앱 소개 웹 페이지: https://hossam.kr/apps/hossam-site-manager/ , 원본은 [hossam-main](https://github.com/leekh4232/hossam-main) 저장소의 `apps/hossam-site-manager/` 폴더(2026-12-26에 이 저장소의 `docs/`에서 옮김)
-- 블로그의 HossamApps 페이지: https://blog.hossam.kr/apps/ , 원본은 [hossam-main](https://github.com/leekh4232/hossam-main) 저장소의 `apps.json`에 있는 「Hossam Site Manager」 카드와 카드 그림 `assets/apps/hossam-site-manager.jpg`(고치지 않고 똘똘이에게 넘김)
+- 앱 소개 웹 페이지: https://hossam.kr/apps/mallang-site-manager/ , 원본은 [hossam-main](https://github.com/leekh4232/hossam-main) 저장소의 `apps/mallang-site-manager/` 폴더(2026-12-26에 이 저장소의 `docs/`에서 옮김)
+- 블로그의 HossamApps 페이지: https://blog.hossam.kr/apps/ , 원본은 [hossam-main](https://github.com/leekh4232/hossam-main) 저장소의 `apps.json`에 있는 「말랑말랑 Site Manager」 카드와 카드 그림 `assets/apps/mallang-site-manager.jpg`(고치지 않고 똘똘이에게 넘김)

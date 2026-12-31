@@ -7,7 +7,7 @@ use std::path::{Component, PathBuf};
 use serde_json::{Map, Value};
 
 use crate::util::{HsmError, Result};
-use crate::{client, tools};
+use crate::{client, legacy, tools};
 
 /// println 과 같으나, 받는 쪽(head, less)이 먼저 닫아도 오류로 끝나지 않음
 macro_rules! say {
@@ -20,26 +20,26 @@ macro_rules! say {
 fn help() -> String {
     let line = |t: &Value| {
         let need: Vec<String> = tools::required(t).iter().map(|r| if *r == "id" { "<이름>".to_string() } else { format!("{r}=…") }).collect();
-        format!("hsm {} {}\n    {}", t["name"].as_str().unwrap_or(""), need.join(" "), t["description"].as_str().unwrap_or(""))
+        format!("mallang-site-manager {} {}\n    {}", t["name"].as_str().unwrap_or(""), need.join(" "), t["description"].as_str().unwrap_or(""))
     };
     let lines: Vec<String> = tools::all().iter().map(line).collect();
     let items: Vec<&str> = tools::properties(tools::get("update").expect("update 도구")).keys().skip(1).map(String::as_str).collect();
     format!(
-        "hsm
+        "mallang-site-manager
     관리 창을 엶(관리자가 꺼져 있으면 켬)
-hsm autostart on | off
+mallang-site-manager autostart on | off
     로그인할 때 자동 시작을 켬 | 끔
-hsm manager start | stop
+mallang-site-manager manager start | stop
     관리자를 켬 | 관리자와 모든 사이트를 끔
-hsm mcp
+mallang-site-manager mcp
     Claude Code·Codex 가 연결하는 MCP 서버
 
 사이트 명령(결과는 JSON)
 {}
 
-항목은 이름=값으로 씀. 예: hsm add blog kind=static dir=. port=8080 lan=true
-객체는 JSON 으로 씀.   예: hsm update blog 'tls={{\"cert\":\"/경로/cert.pem\",\"key\":\"/경로/key.pem\"}}'
-배열도 JSON 으로 씀.   예: hsm cert_issue ca=/경로/ca.crt name=local dir=certs 'hosts=[\"localhost\",\"192.168.0.1~254\"]' site=blog
+항목은 이름=값으로 씀. 예: mallang-site-manager add blog kind=static dir=. port=8080 lan=true
+객체는 JSON 으로 씀.   예: mallang-site-manager update blog 'tls={{\"cert\":\"/경로/cert.pem\",\"key\":\"/경로/key.pem\"}}'
+배열도 JSON 으로 씀.   예: mallang-site-manager cert_issue ca=/경로/ca.crt name=local dir=certs 'hosts=[\"localhost\",\"192.168.0.1~254\"]' site=blog
 윈도우 PowerShell 5 는 JSON 의 큰따옴표를 지우므로 앞에 \\ 를 붙임. 예: 'hosts=[\\\"localhost\\\"]'
 바꿀 수 있는 항목: {}",
         lines.join("\n"),
@@ -135,6 +135,10 @@ fn run(args: &[String]) -> Result<i32> {
         }
         ["mcp"] => crate::mcp::serve(),
         [crate::update::SWAP, a, b] => crate::update::swap(a, b)?,
+        // 창이 뜰 때 부름. 자료는 main 이 이미 옮겼음
+        [MIGRATE] => {}
+        [RELOCATE, pid] => return legacy::relocate_command(pid),
+        [legacy::RELEASE] => legacy::release_command()?,
         ["manager", "start"] => {
             client::start_up()?;
             say!("관리자가 켜져 있음");
@@ -157,8 +161,17 @@ fn run(args: &[String]) -> Result<i32> {
     Ok(0)
 }
 
+/// 창이 부르는 숨은 명령
+const MIGRATE: &str = "__migrate";
+const RELOCATE: &str = "__relocate";
+
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // 관리자를 켤 수 있는 명령은 자료부터 옮김. mcp 는 열려 있는 동안 사이트를 끊지 않게 관리자가 뜰 때 맡김
+    match args.first().map(String::as_str) {
+        Some("mcp" | "help" | "-h" | "--help" | RELOCATE | crate::update::SWAP) => {}
+        first => legacy::migrate(first == Some("run")),
+    }
     // run(관리자)은 창에도 알림
     if args.first().is_none_or(|a| a != "run")
         && let Some(why) = crate::util::config_problem()
@@ -197,8 +210,8 @@ mod tests {
     #[test]
     fn help_lists_every_tool() {
         let h = help();
-        assert!(h.contains("hsm list \n    등록된 사이트와 상태"));
-        assert!(h.contains("hsm add <이름> kind=… dir=…\n"));
+        assert!(h.contains("mallang-site-manager list \n    등록된 사이트와 상태"));
+        assert!(h.contains("mallang-site-manager add <이름> kind=… dir=…\n"));
         assert!(h.ends_with("바꿀 수 있는 항목: dir, port, lan, root, entry, dataDir, vars, reload, maxBodyMB, maxConcurrent, tls, ca"));
         assert!(std::path::Path::new(&abspath("x")).is_absolute());
     }

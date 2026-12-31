@@ -1,6 +1,6 @@
 """트레이를 켠 `hsm run` 에 사이트 3개(정적, Flask, Express)를 띄우고 hsm 프로세스 하나의 메모리를 잼. 맥 전용.
 
-    python3 rust/tests/measure_memory.py rust/target/release/hsm <데이터를 남길 폴더> [이름]
+    python3 rust/tests/measure_memory.py rust/target/release/mallang-site-manager <데이터를 남길 폴더> [이름]
 
 폴더를 다시 주면 Caddy·venv·sites.json 을 그대로 써서 같은 상태로 다시 잼. 끝낼 때는 SIGTERM 을 보내
 신호로 사이트까지 끄는지도 봄. 결과(footprint -v, vmmap --summary, heap)는 폴더의 <이름>-*.txt 에 남김.

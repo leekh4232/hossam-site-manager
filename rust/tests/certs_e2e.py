@@ -1,6 +1,6 @@
 """인증서 도구를 명령줄과 MCP 로 불러 확인함. 맥 전용, Caddy 를 내려받으므로 인터넷이 필요함.
 
-    python3 rust/tests/certs_e2e.py rust/target/release/hsm
+    python3 rust/tests/certs_e2e.py rust/target/release/mallang-site-manager
 
 임시 데이터 폴더·HOME 과 포트 4691·4692·8447 을 씀. Homebrew 의 Apache 가 있으면 임시 설정 파일로 가상 호스트도 확인함(Apache 를 켜지 않음). 신뢰 등록은 운영체제의 암호 창이 떠서 하지 않음.
 치운 시험 파일(hsm-e2e-*)은 휴지통에 남음.

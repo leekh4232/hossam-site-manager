@@ -24,11 +24,11 @@ fn testing() -> bool {
 }
 
 pub fn label() -> String {
-    format!("io.github.leekh4232.hossam-site-manager{}", suffix())
+    format!("io.github.leekh4232.{}{}", util::NAME, suffix())
 }
 
 fn task() -> String {
-    format!("\\hossam-site-manager\\manager{}", suffix())
+    format!("\\{}\\manager{}", util::NAME, suffix())
 }
 
 fn launch_agents() -> PathBuf {
@@ -40,7 +40,48 @@ fn file() -> PathBuf {
 }
 
 fn tray_file() -> PathBuf {
-    launch_agents().join(format!("{}.tray.plist", label()))
+    launch_agents().join(format!("{OLD_LABEL}{}.tray.plist", suffix()))
+}
+
+/// 0.12.5 까지의 등록
+const OLD_LABEL: &str = "io.github.leekh4232.hossam-site-manager";
+const OLD_TASK: &str = r"\hossam-site-manager\manager";
+
+fn old_file(data: &Path) -> PathBuf {
+    if WIN { data.join("run").join("task.xml") } else { launch_agents().join(format!("{OLD_LABEL}.plist")) }
+}
+
+pub fn old_enabled(data: &Path) -> bool {
+    old_file(data).exists()
+}
+
+/// 데이터 폴더를 옮기는 동안 옛 등록이 관리자를 띄우지 않게 함. 등록은 adopt_old 까지 남겨 둠.
+/// in_manager: 옛 등록이 띄운 관리자일 수 있어 맥에서 내리지 않음(내리면 이 프로세스가 꺼짐)
+pub fn pause_old(in_manager: bool) -> Result<()> {
+    if WIN {
+        // 작업이 이미 지워졌으면 실패하지만 할 일도 없음
+        util::run(&["schtasks", "/Change", "/TN", OLD_TASK, "/DISABLE"], None, &[], 30.0, None);
+        return Ok(());
+    }
+    if in_manager { Ok(()) } else { unload() }
+}
+
+/// 옮기지 못했을 때. 맥은 등록 파일이 그대로라 다음 로그인부터 다시 켜짐
+pub fn resume_old() {
+    if WIN {
+        util::run(&["schtasks", "/Change", "/TN", OLD_TASK, "/ENABLE"], None, &[], 30.0, None);
+    }
+}
+
+/// 옛 등록을 지금 이름의 등록으로 바꿈
+pub fn adopt_old() -> Result<()> {
+    let done = register_self();
+    if WIN {
+        util::run(&["schtasks", "/Delete", "/TN", OLD_TASK, "/F"], None, &[], 30.0, None);
+    } else {
+        let _ = std::fs::remove_file(old_file(util::data()));
+    }
+    done
 }
 
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
@@ -70,8 +111,13 @@ pub fn uid() -> u32 {
     0
 }
 
+/// 이번 로그인에서 옛 등록이 띄운 관리자일 수도 있어 함께 봄
+fn labels() -> Vec<String> {
+    if testing() { vec![label()] } else { vec![label(), OLD_LABEL.into()] }
+}
+
 fn loaded() -> bool {
-    util::run(&["launchctl", "print", &format!("gui/{}/{}", uid(), label())], None, &[], 30.0, None).0 == 0
+    labels().iter().any(|l| util::run(&["launchctl", "print", &format!("gui/{}/{l}", uid())], None, &[], 30.0, None).0 == 0)
 }
 
 /// 화면 세션의 자동 시작이 관리자를 띄우려고 기다리는지. 맥은 gui 영역에 올라가 있는지 보고,
@@ -83,14 +129,14 @@ pub fn waiting_in_gui() -> bool {
 /// 등록 파일(plist, task.xml)의 글에서 자동 시작이 띄우는 hsm 의 경로를 찾음
 fn program_in(text: &str) -> Option<PathBuf> {
     let pattern = if WIN {
-        // 0.12.2 까지는 cmd.exe 의 인자 안에, 그 뒤로는 hsm-background.exe 로 적힘
-        r#"[A-Za-z]:\\[^"<>|*?]*?\\hsm(?:-background)?\.exe"#
+        // 0.12.2 까지는 cmd.exe 의 인자 안에, 그 뒤로는 -background.exe 로 적힘
+        r#"[A-Za-z]:\\[^"<>|*?]*?\\(?:hsm|mallang-site-manager)(?:-background)?\.exe"#
     } else {
         r"<key>ProgramArguments</key>\s*<array>\s*<string>([^<]+)</string>"
     };
     let m = regex_lite::Regex::new(pattern).unwrap().captures(text)?;
     let path = m.get(1).unwrap_or(m.get(0)?).as_str().replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
-    Some(if WIN { PathBuf::from(path).with_file_name("hsm.exe") } else { path.into() })
+    Some(if WIN { PathBuf::from(path).with_file_name(client::CLI) } else { path.into() })
 }
 
 fn registered() -> Option<PathBuf> {
@@ -103,11 +149,16 @@ fn registered() -> Option<PathBuf> {
     program_in(&text)
 }
 
+/// 맥이 내려받은 앱을 읽기 전용 임시 위치에서 열었는지
+pub fn translocated() -> bool {
+    std::env::current_exe().is_ok_and(|p| p.components().any(|c| c.as_os_str() == "AppTranslocation"))
+}
+
 /// 자동 시작이 띄울 hsm. 앱을 다른 폴더로 옮겨 등록된 것이 없어졌으면 지금 실행한 앱의 것.
 /// 앱으로 묶이지 않은 개발용 실행 파일이나 맥이 임시 위치에서 연 앱은 등록을 가져가지 않음
 fn program() -> Result<PathBuf> {
     let own = std::env::current_exe()?;
-    let movable = client::bundled() && !own.components().any(|c| c.as_os_str() == "AppTranslocation");
+    let movable = client::bundled() && !translocated();
     Ok(registered().filter(|p| p.exists() || !movable).unwrap_or(own))
 }
 
@@ -160,6 +211,11 @@ pub fn pause() -> Result<()> {
         pause_task();
         return Ok(());
     }
+    unload()
+}
+
+/// 맥: 올라가 있는 등록을 내리고 관리자가 끝나길 기다림
+fn unload() -> Result<()> {
     bootout();
     // 완전히 내려가기 전에 다시 등록하면 실패함
     let end = Instant::now() + Duration::from_secs(30);
@@ -173,7 +229,9 @@ pub fn pause() -> Result<()> {
 }
 
 fn bootout() {
-    util::run(&["launchctl", "bootout", &format!("gui/{}/{}", uid(), label())], None, &[], 30.0, None);
+    for l in labels() {
+        util::run(&["launchctl", "bootout", &format!("gui/{}/{l}", uid())], None, &[], 30.0, None);
+    }
 }
 
 /// 1분 반복을 빼고 로그인할 때만 켜지는 작업으로 바꿈. 작업을 끄면(/DISABLE) 다음 로그인에도 켜지지 않아, 바꾸지 못했을 때만 끔
@@ -187,11 +245,22 @@ fn pause_task() {
 pub fn set_enabled(on: bool) -> Result<()> {
     client::shut_down()?;
     remove_old_tray();
-    let done = if on { std::env::current_exe().map_err(HsmError::from).and_then(|hsm| register(&hsm, true)) } else { Ok(()) };
-    if !on || done.is_err() {
+    let done = if on {
+        register_self()
+    } else {
+        unregister();
+        Ok(())
+    };
+    client::start_up()?;
+    done
+}
+
+/// 지금 실행한 앱을 등록함. 등록하지 못하면 남은 것을 지움
+fn register_self() -> Result<()> {
+    let done = std::env::current_exe().map_err(HsmError::from).and_then(|hsm| register(&hsm, true));
+    if done.is_err() {
         unregister();
     }
-    client::start_up()?;
     done
 }
 
@@ -371,7 +440,7 @@ fn register(hsm: &Path, repeat: bool) -> Result<()> {
         }
         return Ok(());
     }
-    let background = hsm.with_file_name("hsm-background.exe");
+    let background = hsm.with_file_name(client::BACKGROUND);
     if !background.exists() {
         crate::bail!("자동 시작용 실행 파일이 없음: {}", background.display());
     }
@@ -451,9 +520,9 @@ mod tests {
     fn finds_registered_program() {
         if WIN {
             let old = r#"<Arguments>/d /s /c "set "HSM_DATA_DIR=C:\d\hsm data" &amp;&amp; "C:\A&amp;B 앱\hsm.exe" run >> "C:\d\logs\manager.log" 2>&amp;1"</Arguments>"#;
-            assert_eq!(program_in(old), Some(PathBuf::from(r"C:\A&B 앱\hsm.exe")));
-            let new = task_xml(r"C:\A&B%20\hsm-background.exe", r"C:\d\manager.log", r"C:\d", r"PC\나", "2026-01-01T00:00:00", true);
-            assert_eq!(program_in(&new), Some(PathBuf::from(r"C:\A&B%20\hsm.exe")));
+            assert_eq!(program_in(old), Some(PathBuf::from(r"C:\A&B 앱\mallang-site-manager.exe")));
+            let new = task_xml(r"C:\A&B%20\mallang-site-manager-background.exe", r"C:\d\manager.log", r"C:\d", r"PC\나", "2026-01-01T00:00:00", true);
+            assert_eq!(program_in(&new), Some(PathBuf::from(r"C:\A&B%20\mallang-site-manager.exe")));
         } else {
             let text = plist(&mut [("Label", json!("x")), ("ProgramArguments", json!(["/A&B/hsm", "run"])), ("WorkingDirectory", json!("/d"))]);
             assert_eq!(program_in(&text), Some(PathBuf::from("/A&B/hsm")));

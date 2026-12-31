@@ -131,16 +131,16 @@ jobs:
 
       - name: 맥 묶기
         if: runner.os == 'macOS' && steps.rust.outcome == 'success'
-        run: sh window/tools/package_mac.sh "$QT_ROOT_DIR" "build/window/Hossam Site Manager.app" rust/target/release/hsm
+        run: sh window/tools/package_mac.sh "$QT_ROOT_DIR" build/window/mallang-site-manager-window.app rust/target/release/mallang-site-manager
       - name: Windows 묶기
         if: runner.os == 'Windows' && steps.rust.outcome == 'success'
         shell: pwsh
-        run: ./window/tools/package_windows.ps1 -Qt $env:QT_ROOT_DIR -Window "build/window/Release/Hossam Site Manager.exe" -Hsm rust/target/release/hsm.exe
+        run: ./window/tools/package_windows.ps1 -Qt $env:QT_ROOT_DIR -Window build/window/Release/mallang-site-manager-window.exe -Hsm rust/target/release/mallang-site-manager.exe
       - uses: actions/upload-artifact@v4
         if: steps.rust.outcome == 'success'
         with:
           name: hsm-${{ runner.os }}
-          path: hossam-site-manager-*.zip
+          path: "*-site-manager-*.zip"
           if-no-files-found: error
       - name: hsm 빌드가 실패했음을 알림
         if: steps.rust.outcome != 'success'
@@ -165,12 +165,15 @@ jobs:
       - name: 붙일 파일 고르기
         shell: bash
         run: |
-          test -f artifacts/hossam-site-manager-macos-arm64.zip || { echo "::error::맥 zip 이 없음"; exit 1; }
-          if [ "$RELEASE_WINDOWS" = "true" ]; then
-            test -f artifacts/hossam-site-manager-windows-x64.zip || { echo "::error::Windows zip 이 없음"; exit 1; }
-          else
-            rm -f artifacts/hossam-site-manager-windows-x64.zip
-          fi
+          # hossam-site-manager-macos-arm64.zip 과 hossam-site-manager-windows-x64.zip 은 0.12.5 까지의 자동 업데이트가 받는 같은 앱
+          for name in mallang-site-manager hossam-site-manager; do
+            test -f "artifacts/$name-macos-arm64.zip" || { echo "::error::맥 zip 이 없음: $name"; exit 1; }
+            if [ "$RELEASE_WINDOWS" = "true" ]; then
+              test -f "artifacts/$name-windows-x64.zip" || { echo "::error::Windows zip 이 없음: $name"; exit 1; }
+            else
+              rm -f "artifacts/$name-windows-x64.zip"
+            fi
+          done
           ls artifacts
       # 파일이 빠진 릴리스가 보이는 순간이 없게 초안으로 만들어 모두 올린 뒤 공개함
       - run: |

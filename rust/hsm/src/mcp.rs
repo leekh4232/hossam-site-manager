@@ -37,7 +37,7 @@ fn answer(method: &str, params: &Map<String, Value>) -> Option<Value> {
         "initialize" => Some(json!({
             "protocolVersion": params.get("protocolVersion").cloned().unwrap_or_else(|| json!("2025-06-18")),
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "hossam-site-manager", "version": crate::VERSION},
+            "serverInfo": {"name": crate::util::NAME, "version": crate::VERSION},
             "instructions": INSTRUCTIONS,
         })),
         "ping" => Some(json!({})),

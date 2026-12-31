@@ -12,6 +12,11 @@ use serde_json::{Map, Value};
 
 use crate::util::{self, HsmError, Result, WIN, paths};
 
+/// 실행 파일의 이름. 관리자(이 파일), 관리 창, Windows 자동 시작용
+pub const CLI: &str = if WIN { "mallang-site-manager.exe" } else { "mallang-site-manager" };
+pub const WINDOW: &str = if WIN { "mallang-site-manager-window.exe" } else { "mallang-site-manager-window" };
+pub const BACKGROUND: &str = "mallang-site-manager-background.exe";
+
 /// 사이트를 켜는 명령. 뜨거나 실패할 때까지 기다림
 const CHANGES: [&str; 4] = ["add", "update", "start", "restart"];
 
@@ -39,7 +44,7 @@ impl From<HsmError> for Fail {
 
 /// 이 프로그램(hsm)을 다시 부르는 명령
 pub fn command(args: &[&str]) -> Vec<String> {
-    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "hsm".into());
+    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| CLI.into());
     std::iter::once(exe).chain(args.iter().map(|a| a.to_string())).collect()
 }
 
@@ -211,6 +216,11 @@ pub fn start_up() -> Result<()> {
 
 pub fn shut_down() -> Result<()> {
     crate::autostart::pause()?;
+    stop_manager()
+}
+
+/// 떠 있는 관리자를 끄고 끝나길 기다림
+pub fn stop_manager() -> Result<()> {
     if is_up()? {
         post("shutdown", &Map::new())?;
         until(|| is_up().map(|up| !up), 25.0, "관리자가 25초 안에 끝나지 않음")?;
@@ -240,10 +250,10 @@ pub fn call(name: &str, args: &Map<String, Value>) -> Result<Value> {
     Ok(site)
 }
 
-/// 같은 폴더의 관리 창 실행 파일(맥은 Contents/MacOS/Hossam Site Manager)
+/// 같은 폴더의 관리 창 실행 파일(맥은 Contents/MacOS)
 pub fn window_exe() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let window = exe.with_file_name(if WIN { "Hossam Site Manager.exe" } else { "Hossam Site Manager" });
+    let window = exe.with_file_name(WINDOW);
     window.exists().then_some(window)
 }
 
