@@ -406,15 +406,20 @@ pub fn start_install(target: &Path, archive: &Path, pids: &[u32], relaunch: bool
     launch(archive.parent().unwrap_or(Path::new(".")), &script)
 }
 
+/// PowerShell 7 에서 켠 앱은 7 의 PSModulePath 를 물려받아, 5 가 맞지 않는 모듈을 불러와 Expand-Archive 가 실패함
+fn powershell(file: &Path) -> Command {
+    let mut c = Command::new("powershell");
+    c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(file).env_remove("PSModulePath");
+    c
+}
+
 /// 스크립트를 work 폴더에 적고 이 프로그램과 떨어진 프로세스로 띄움
 pub fn launch(work: &Path, script: &str) -> Result<()> {
     let mut c = if WIN {
         let file = work.join("update.ps1");
         // Python 의 "utf-8-sig": PowerShell 5 가 한글을 바르게 읽도록 BOM 을 붙임
         std::fs::write(&file, format!("\u{feff}{script}"))?;
-        let mut c = Command::new("powershell");
-        c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(file);
-        c
+        powershell(&file)
     } else {
         let file = work.join("update.sh");
         std::fs::write(&file, script)?;
@@ -664,7 +669,7 @@ mod tests {
         let script = windows_script(&app, &zip, &[i32::MAX as u32]).replace(&ps(&s(&paths::update_error())), &ps(&s(&root.join("err.txt"))));
         let file = root.join("run.ps1");
         std::fs::write(&file, format!("\u{feff}{script}")).unwrap();
-        assert!(Command::new("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(&file).status().unwrap().success());
+        assert!(powershell(&file).status().unwrap().success());
         assert!(!root.join("err.txt").exists(), "{}", std::fs::read_to_string(root.join("err.txt")).unwrap_or_default());
         let want = std::fs::read(app.join(BINARY)).unwrap();
         for name in ["Hossam Site Manager.exe", "hsm.exe", "hsm-background.exe"] {
