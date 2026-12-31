@@ -75,6 +75,10 @@ namespace theme {
 void restyle(QApplication &app, bool dark) {
     Colors c = dark ? DARK : LIGHT;
     c["check"] = checkIcon();
+#ifdef Q_OS_MACOS
+    // 맥의 기본 글꼴은 굵게 해도 한글만 가늘게 나옴. 한글과 영문을 한 글꼴로 써서 굵기를 맞춤
+    c["title_font"] = "font-family: \"Apple SD Gothic Neo\";";
+#endif
     QPalette pal;
     const std::pair<QPalette::ColorRole, const char *> roles[] = {
         {QPalette::Window, "bg"}, {QPalette::Base, "field"}, {QPalette::AlternateBase, "raised"},

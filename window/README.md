@@ -2,7 +2,7 @@
 
 관리 창을 Python + PySide6 에서 C++ Qt Widgets 로 옮긴 것이다. 열 때만 뜨고 닫으면 프로세스가 끝난다. 사이트 관리, 명령, MCP, 트레이는 늘 떠 있는 `hsm`(Rust, `rust/`)이 맡는다.
 
-- 화면은 `hsm/gui.py`, `gui_apache.py`, `gui_mcp.py`, `theme.py` 를 1:1 로 옮겼다. 스타일시트는 `theme.py` 의 글자 그대로다(`src/qss.inc`)
+- 화면은 `hsm/gui.py`, `gui_apache.py`, `gui_mcp.py`, `theme.py` 를 1:1 로 옮겼다. 스타일시트는 `theme.py` 의 글자 그대로이고 맥의 제목 글꼴만 더했다(`src/qss.inc`)
 - `hsm` 과 주고받는 일은 모두 `src/backend.cpp` 의 `Backend` 에 있다. 규격은 `PORTING.md` 「창이 hsm 에 요구할 규격」, 창이 더 정한 것은 `NEEDS.md`
 - Python 코드(`hsm/`)는 기준 구현으로 그대로 둔다
 - 「불편한 점 보내기」는 Python 판에 없는 기능이며 `src/feedback.cpp`(로그인과 등록), `src/credential.cpp`(보관), `src/gui_feedback.cpp`(화면)에 있다. `hsm` 을 거치지 않고 창이 GitHub 에 직접 연결한다. 동작 규격은 hossam-repo-sync 저장소의 `docs/feedback-spec.md` 다

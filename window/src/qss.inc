@@ -1,13 +1,13 @@
-// hsm/theme.py 의 _QSS 를 글자 그대로 옮김. {이름} 은 색으로 바뀌고 {{ }} 는 중괄호 하나가 됨
+// hsm/theme.py 의 _QSS 를 글자 그대로 옮기고 큰 제목 세 곳에 {title_font} 만 더함. {이름} 은 색이나 글꼴로 바뀌고 {{ }} 는 중괄호 하나가 됨
 R"QSS(
 QMainWindow, QDialog, QMessageBox {{ background: {bg}; }}
 QWidget {{ color: {text}; }}
 QToolTip {{ background: {raised}; color: {text}; border: 1px solid {border}; padding: 4px 8px; }}
 
 #card {{ background: {surface}; border: 1px solid {border}; border-radius: 14px; }}
-QLabel#brand {{ font-size: 18px; font-weight: 800; }}
-QLabel#name {{ font-size: 16px; font-weight: 700; }}
-QLabel#title {{ font-size: 20px; font-weight: 700; }}
+QLabel#brand {{ {title_font} font-size: 18px; font-weight: 800; }}
+QLabel#name {{ {title_font} font-size: 16px; font-weight: 700; }}
+QLabel#title {{ {title_font} font-size: 20px; font-weight: 700; }}
 QLabel#muted {{ color: {muted}; }}
 QLabel#section {{ color: {muted}; font-size: 12px; font-weight: 700; }}
 
