@@ -29,8 +29,9 @@
 ## 릴리스에 Windows 판 붙이기
 
 - `.github/workflows/build.yml` 맨 위 `RELEASE_WINDOWS` 를 `"true"` 로 바꿈
-- `"false"` 이면 태그 빌드에서 Windows zip 은 아티팩트로만 올라가고, Windows 빌드가 실패해도 맥 릴리스는 나감
-- `"true"` 이면 Windows zip 도 릴리스에 붙고, Windows 빌드가 실패하면 릴리스도 멈춤
+- `"false"` 이면 태그 빌드에서 Windows zip 은 아티팩트로만 올라가고 맥 릴리스만 나감
+- `"true"` 이면 Windows zip 도 릴리스에 붙음
+- 어느 쪽이든 맥이나 Windows 의 빌드와 시험이 하나라도 실패하면 릴리스하지 않음
 
 ## Windows zip 없는 릴리스를 만난 0.5.0 Windows 판
 
