@@ -19,7 +19,13 @@
 | 자료와 정적 사이트, Caddy의 경로, 실제 `claude`와 `codex`로 MCP 등록 이전, 0.12.5로 되돌리기 | 실사용 컴퓨터의 임시 폴더(`windows-migration-check.ps1`) |
 | 창과 트레이, 자동 시작 단추, 업데이트 단추, 다른 기기에서 접속, Class Manager 연결 | 실제 전환 때 사람이 확인 |
 
-점검 스크립트는 CI의 윈도우에서 끝까지 통과한 뒤에만 실사용 컴퓨터에서 씀
+실행 [52977698682](https://github.com/leekh4232/hossam-site-manager/actions/runs/52977698682)에서 위의 CI 시험과 점검 스크립트가 모두 통과함. CI의 `claude`와 `codex`는 npm 설치 모양만 흉내 낸 가짜라, 실제 프로그램으로 옮기는 것은 실사용 컴퓨터의 점검에서 처음 확인함
+
+방화벽은 같은 실행에서 컨테이너로 접속해 견줌. 규칙은 Caddy의 실제 경로로 맞춰짐
+
+- 폴더를 옮기고 옛 자리에 정션을 둔 경우: 옛 경로와 새 경로 어느 쪽으로 실행해도 접속이 막힘
+- 폴더를 옛 자리에 둔 경우: 새 앱과 0.12.5로 되돌린 앱 모두 접속이 열림
+- 확인하지 못한 것: 실제 공용(Public) 네트워크에서 다른 기기의 접속
 
 ## 임시 폴더로 나뉘지 않는 것
 
@@ -54,7 +60,7 @@
 
 ```powershell
 $at = "$env:USERPROFILE\Downloads\mallang-check"
-gh run download <실행 번호> -R leekh4232/hossam-site-manager -n hsm-Windows -D "$at\zip"
+gh run download 52977698682 -R leekh4232/hossam-site-manager -n hsm-Windows -D "$at\zip"
 gh release download v0.12.5 -R leekh4232/hossam-site-manager -p hossam-site-manager-windows-x64.zip -D "$at\zip-old"
 Expand-Archive "$at\zip\mallang-site-manager-windows-x64.zip" "$at\new"
 Expand-Archive "$at\zip-old\hossam-site-manager-windows-x64.zip" "$at\old"
