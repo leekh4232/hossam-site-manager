@@ -87,7 +87,7 @@ fn takes_over_data_task_and_mcp() {
     let (e, _) = with_apache("legacy", true);
     put_registrations(&e, &orca);
     let zip = e.path("old.zip");
-    let url = "https://github.com/leekh4232/hossam-site-manager/releases/download/v0.12.5/hossam-site-manager-windows-x64.zip";
+    let url = "https://github.com/leekh4232/mallang-site-manager/releases/download/v0.12.5/hossam-site-manager-windows-x64.zip";
     assert!(Command::new("curl").args(["-fsSL", "--retry", "3", "-o", &zip, url]).status().unwrap().success());
     assert!(Command::new("tar").args(["-xf", &zip, "-C", &e.path("")]).status().unwrap().success());
     let old = e.at("Hossam Site Manager").join("hsm.exe");
