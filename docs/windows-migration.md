@@ -68,6 +68,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File docs\windows-migration-check
 - Apache 설정이 `C:\Apache24\conf`가 아닌 경우: `-ApacheConf <폴더>` 추가
 - 포트가 겹친 경우: `-Port <번호>` 추가. 이 번호부터 셋을 씀
 
+- 걸리는 시간: 보통 3~5분. 8분을 넘기면 스스로 멈추고 임시 폴더를 정리함
+- 10분이 지나도 새 줄이 없는 경우: `Ctrl+C`로 멈추고 마지막 줄을 보고. 마지막 줄이 멈춘 자리임
+
 ### 3. 견주는 상태
 
 시작할 때 기준을 남기고, 70초 동안 가만히 둔 뒤, 0.12.5를 켠 뒤, 자료를 옮긴 뒤, MCP 등록을 옮긴 뒤, 정리한 뒤에 다시 봄

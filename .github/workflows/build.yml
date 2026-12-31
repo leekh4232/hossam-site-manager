@@ -145,11 +145,15 @@ jobs:
       # 실제 앱이 도는 컴퓨터에서 쓸 점검 스크립트를, 묶은 zip 과 공개된 0.12.5 로 먼저 돌려 봄
       - name: 시험(Windows 자료 이전 점검 스크립트)
         if: runner.os == 'Windows' && env.WINDOW_TESTS == 'ON' && steps.rust.outcome == 'success'
+        timeout-minutes: 10  # 스크립트의 제한(8분)이 듣지 않는 자리에서 멈출 때
         shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
+          $ProgressPreference = "SilentlyContinue"
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
           $at = "$env:RUNNER_TEMP\migration"
-          Invoke-WebRequest -UseBasicParsing "https://github.com/leekh4232/hossam-site-manager/releases/download/v0.12.5/hossam-site-manager-windows-x64.zip" -OutFile "$env:RUNNER_TEMP\old.zip"
+          curl.exe -fsSL --retry 3 --max-time 120 "https://github.com/leekh4232/hossam-site-manager/releases/download/v0.12.5/hossam-site-manager-windows-x64.zip" -o "$env:RUNNER_TEMP\old.zip"
+          if ($LASTEXITCODE) { throw "0.12.5 를 받지 못함" }
           Expand-Archive "$env:RUNNER_TEMP\old.zip" "$at\old"
           Expand-Archive mallang-site-manager-windows-x64.zip "$at\new"
           & powershell -NoProfile -ExecutionPolicy Bypass -File docs\windows-migration-check.ps1 -OldApp "$at\old\Hossam Site Manager" -NewApp "$at\new\mallang-site-manager"

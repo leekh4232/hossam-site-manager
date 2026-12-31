@@ -9,7 +9,8 @@ param(
     [string]$HealthUrl = "",
     [string]$ApacheConf = "C:\Apache24\conf",
     [int]$Port = 47110,
-    [int]$IdleSeconds = 70
+    [int]$IdleSeconds = 70,
+    [int]$LimitSeconds = 480
 )
 $ErrorActionPreference = "Stop"
 $OldApp = (Resolve-Path -LiteralPath $OldApp).ProviderPath.TrimEnd("\")
@@ -28,6 +29,16 @@ $isolated = @{
 $data = "$T\Roaming\hossam-site-manager"
 $moved = "$T\Roaming\mallang-site-manager"
 
+$deadline = (Get-Date).AddSeconds($LimitSeconds)
+
+function Assert-Time { if ((Get-Date) -gt $deadline) { throw "$LimitSeconds 초 안에 끝나지 않아 멈춤. 멈춘 자리는 바로 윗줄" } }
+
+# 할 일을 하기 전에 적어, 멈추면 마지막 줄이 멈춘 자리가 되게 함
+function Write-Step([string]$what) {
+    Assert-Time
+    Write-Host "[$(Get-Date -Format HH:mm:ss)] $what"
+}
+
 function Get-TextHash([string]$text) {
     $sha = [Security.Cryptography.SHA256]::Create()
     ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text)))).Replace("-", "").Substring(0, 16)
@@ -39,6 +50,7 @@ function Get-FileLines([string]$folder) {
     # 로그와 가상 환경(__pycache__)은 가만히 두어도 바뀌므로 뺌
     Get-ChildItem -LiteralPath $folder -Recurse -Force -File -ErrorAction SilentlyContinue |
         Where-Object { $_.FullName.Substring($folder.Length) -notmatch '^\\(logs|envs)\\|\.(log|lock)$' } | Sort-Object FullName | ForEach-Object {
+            Assert-Time
             $hash = try { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.Substring(0, 16) } catch { "읽지 못함" }
             "$($_.FullName) $hash"
         }
@@ -53,7 +65,8 @@ function Get-MatchLines([string[]]$files, [string]$pattern) {
 
 # 실제 앱의 상태. 파일의 내용은 적지 않고 해시만 견줌
 function Get-RealState {
-    $all = @(Get-CimInstance Win32_Process)
+    Write-Step "상태: 프로세스 목록"
+    $all = @(Get-CimInstance Win32_Process -OperationTimeoutSec 60)
     # 열고 닫히는 AI 대화(hsm mcp)와 이 점검이 띄운 것은 뺌
     $main = @($all | Where-Object {
             $_.Name -match '^(hsm|hsm-background|caddy|httpd|Hossam Site Manager|mallang-site-manager.*)\.exe$' -and
@@ -61,30 +74,40 @@ function Get-RealState {
             "$($_.ExecutablePath)" -notlike "$NewApp*" -and "$($_.ExecutablePath)" -notlike "$OldApp*"
         })
     # 관리자가 띄운 사이트(Python, Node). 잠깐 뜨는 명령은 뺌
-    $sites = @(); $parents = @($main.ProcessId)
+    # 빈 배열의 .ProcessId 는 $null 이고 @($null) 은 한 개짜리라, 번호는 ForEach-Object 로 뽑아야 반복이 끝남
+    $mainIds = @($main | ForEach-Object { $_.ProcessId })
+    $sites = @(); $seen = $mainIds; $parents = $mainIds
     while ($parents.Count) {
-        $next = @($all | Where-Object { $parents -contains $_.ParentProcessId -and $main.ProcessId -notcontains $_.ProcessId -and $sites.ProcessId -notcontains $_.ProcessId })
-        $sites += $next; $parents = @($next.ProcessId)
+        Assert-Time
+        $next = @($all | Where-Object { $parents -contains $_.ParentProcessId -and $seen -notcontains $_.ProcessId })
+        $parents = @($next | ForEach-Object { $_.ProcessId })
+        $sites += $next; $seen += $parents
     }
     $sites = @($sites | Where-Object { $_.CreationDate -lt (Get-Date).AddSeconds(-60) })
     $line = { "$($_.ProcessId) $($_.CreationDate.ToString('s')) $($_.Name)" }
-    $ids = @($main.ProcessId) + @($sites.ProcessId)
-    [ordered]@{
-        "예약 작업" = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -match 'site-manager' } |
-                ForEach-Object { "$($_.TaskPath)$($_.TaskName) $($_.State) $(Get-TextHash (Export-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath))" })
-        "프로세스" = @($main | Sort-Object ProcessId | ForEach-Object $line)
-        "사이트 프로세스" = @($sites | Sort-Object ProcessId | ForEach-Object $line)
-        "여는 포트" = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess } |
-                ForEach-Object { "$($_.LocalAddress):$($_.LocalPort) $($_.OwningProcess)" } | Sort-Object)
-        "Apache 서비스" = @(Get-CimInstance Win32_Service | Where-Object { $_.PathName -match 'httpd' } | ForEach-Object { "$($_.Name) $($_.State) $($_.ProcessId)" })
-        "Apache 설정" = @(Get-FileLines $ApacheConf)
-        "자료 폴더" = @(Get-FileLines $realData)
-        "새 이름의 자료 폴더" = @("$(Test-Path -LiteralPath $realNew)")
-        "로그인 때 켜기(레지스트리)" = @((Get-Item "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run").Property | Where-Object { $_ -match 'site-manager' })
-        "Claude 의 MCP 등록" = @(Get-MatchLines "$env:USERPROFILE\.claude.json", "$env:APPDATA\orca\claude-profiles\*\home\.claude.json" '"(hsm|mallang-site-manager)"\s*:\s*\{[^{}]*(\{[^{}]*\}[^{}]*)?\}')
-        "Codex 의 MCP 등록" = @(Get-MatchLines "$env:USERPROFILE\.codex\config.toml", "$env:APPDATA\orca\codex-accounts\*\home\config.toml" '(?m)^\[mcp_servers\.(hsm|mallang-site-manager)\][^\[]*(\[[^\]\r\n]*"[^\[]*)?')
-        "Class Manager 응답" = @($(if ($HealthUrl) { & curl.exe -ks -o NUL -w "%{http_code}" --max-time 15 $HealthUrl } else { "주소를 주지 않음" }))
+    $ids = $mainIds + @($sites | ForEach-Object { $_.ProcessId })
+    $probes = [ordered]@{
+        "예약 작업" = { Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -match 'site-manager' } |
+                ForEach-Object { "$($_.TaskPath)$($_.TaskName) $($_.State) $(Get-TextHash (Export-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath))" } }
+        "프로세스" = { $main | Sort-Object ProcessId | ForEach-Object $line }
+        "사이트 프로세스" = { $sites | Sort-Object ProcessId | ForEach-Object $line }
+        "여는 포트" = { Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess } |
+                ForEach-Object { "$($_.LocalAddress):$($_.LocalPort) $($_.OwningProcess)" } | Sort-Object }
+        "Apache 서비스" = { Get-CimInstance Win32_Service -OperationTimeoutSec 60 | Where-Object { $_.PathName -match 'httpd' } | ForEach-Object { "$($_.Name) $($_.State) $($_.ProcessId)" } }
+        "Apache 설정" = { Get-FileLines $ApacheConf }
+        "자료 폴더" = { Get-FileLines $realData }
+        "새 이름의 자료 폴더" = { "$(Test-Path -LiteralPath $realNew)" }
+        "로그인 때 켜기(레지스트리)" = { (Get-Item "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).Property | Where-Object { $_ -match 'site-manager' } }
+        "Claude 의 MCP 등록" = { Get-MatchLines "$env:USERPROFILE\.claude.json", "$env:APPDATA\orca\claude-profiles\*\home\.claude.json" '"(hsm|mallang-site-manager)"\s*:\s*\{[^{}]*(\{[^{}]*\}[^{}]*)?\}' }
+        "Codex 의 MCP 등록" = { Get-MatchLines "$env:USERPROFILE\.codex\config.toml", "$env:APPDATA\orca\codex-accounts\*\home\config.toml" '(?m)^\[mcp_servers\.(hsm|mallang-site-manager)\][^\[]*(\[[^\]\r\n]*"[^\[]*)?' }
+        "Class Manager 응답" = { if ($HealthUrl) { & curl.exe -ks -o NUL -w "%{http_code}" --max-time 15 $HealthUrl } else { "주소를 주지 않음" } }
     }
+    $state = [ordered]@{}
+    foreach ($name in $probes.Keys) {
+        Write-Step "상태: $name"
+        $state[$name] = @(& $probes[$name])
+    }
+    $state
 }
 
 function Assert-RealSame([string]$when) {
@@ -110,17 +133,19 @@ function Invoke-Isolated([string]$exe, [string[]]$arguments, [bool]$must = $true
     foreach ($k in "HSM_DATA_DIR", "HSM_EXE") { $p.EnvironmentVariables.Remove($k) }
     foreach ($k in $isolated.Keys) { $p.EnvironmentVariables[$k] = $isolated[$k] }
     if ($p.EnvironmentVariables["APPDATA"] -notlike "$T\*") { throw "임시 폴더가 아님" }
+    Write-Host "[$(Get-Date -Format HH:mm:ss)] 실행: $(Split-Path $exe -Leaf) $arguments"
     $run = [Diagnostics.Process]::Start($p)
     $out = $run.StandardOutput.ReadToEndAsync(); $err = $run.StandardError.ReadToEndAsync()
-    if (-not $run.WaitForExit(180000)) { throw "180초 안에 끝나지 않음: $arguments" }
+    if (-not $run.WaitForExit(90000)) { $run.Kill(); throw "앱이 90초 안에 끝나지 않음: $arguments" }
     [void][Threading.Tasks.Task]::WaitAll(@($out, $err), 5000)
     $text = "$(if ($out.IsCompleted) { $out.Result })$(if ($err.IsCompleted) { $err.Result })".Trim()
-    Write-Host "> $(Split-Path $exe -Leaf) $arguments ($($run.ExitCode))"
+    Write-Host "  종료 코드 $($run.ExitCode)"
     if ($must -and $run.ExitCode -ne 0) { throw "실패: $text" }
     $text
 }
 
 function Wait-Until([string]$what, [scriptblock]$check) {
+    Write-Step "기다림: $what"
     $end = (Get-Date).AddSeconds(120)
     while (-not (& $check)) {
         if ((Get-Date) -gt $end) { throw "120초 안에 되지 않음: $what" }
@@ -140,7 +165,7 @@ foreach ($f in $oldExe, $newExe, (Join-Path $NewApp "mallang-site-manager-window
 # 아래에서 두 폴더의 프로세스를 실제 앱으로 세지 않으므로, 실제 설치 폴더를 주면 안 됨
 if (Get-CimInstance Win32_Process | Where-Object { "$($_.ExecutablePath)" -like "$OldApp\*" -or "$($_.ExecutablePath)" -like "$NewApp\*" }) { throw "-OldApp 이나 -NewApp 에서 뜬 프로그램이 있음. zip 을 따로 푼 폴더를 줌" }
 # 관리자는 뜰 때마다 이 값을 지우며, 레지스트리는 임시 폴더로 나뉘지 않음
-if ((Get-Item "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run").Property -contains "hossam-site-manager") { throw "Run 레지스트리에 hossam-site-manager 값이 있어 지워질 수 있음" }
+if ((Get-Item "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).Property -contains "hossam-site-manager") { throw "Run 레지스트리에 hossam-site-manager 값이 있어 지워질 수 있음" }
 if (Test-Path -LiteralPath $realNew) { throw "새 이름의 자료 폴더가 이미 있음: $realNew" }
 foreach ($n in $Port, ($Port + 1), $site) {
     if (Get-NetTCPConnection -State Listen -LocalPort $n -ErrorAction SilentlyContinue) { throw "포트 $n 을 이미 쓰고 있음. -Port 로 다른 번호를 줌" }
@@ -151,6 +176,7 @@ foreach ($k in $baseline.Keys) { Write-Host "기준 [$k] $(@($baseline[$k] | Whe
 if ($HealthUrl -and $baseline["Class Manager 응답"][0] -ne "200") { throw "Class Manager 가 200 으로 답하지 않음: $($baseline['Class Manager 응답'])" }
 $passed = $false
 try {
+    Write-Step "$IdleSeconds 초 동안 가만히 둠"
     Start-Sleep -Seconds $IdleSeconds
     Assert-RealSame "아무것도 하지 않고 $IdleSeconds 초 뒤"
 
