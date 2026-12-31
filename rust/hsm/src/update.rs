@@ -660,7 +660,8 @@ mod tests {
         }
         let zip = work.join(ASSET);
         assert!(Command::new("tar").args(["-a", "-cf"]).arg(&zip).arg("-C").arg(root.join("src")).arg(BUNDLE).status().unwrap().success());
-        let script = windows_script(&app, &zip, &[u32::MAX]).replace(&ps(&s(&paths::update_error())), &ps(&s(&root.join("err.txt"))));
+        // 없는 프로세스 번호. PowerShell 의 -Id 가 받는 가장 큰 값
+        let script = windows_script(&app, &zip, &[i32::MAX as u32]).replace(&ps(&s(&paths::update_error())), &ps(&s(&root.join("err.txt"))));
         let file = root.join("run.ps1");
         std::fs::write(&file, format!("\u{feff}{script}")).unwrap();
         assert!(Command::new("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(&file).status().unwrap().success());
