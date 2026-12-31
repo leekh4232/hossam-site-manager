@@ -47,15 +47,25 @@ fn tray_file() -> PathBuf {
 const OLD_LABEL: &str = "io.github.leekh4232.hossam-site-manager";
 const OLD_TASK: &str = r"\hossam-site-manager\manager";
 
-fn old_file(data: &Path) -> PathBuf {
-    if WIN { data.join("run").join("task.xml") } else { launch_agents().join(format!("{OLD_LABEL}.plist")) }
+fn old_plist() -> PathBuf {
+    launch_agents().join(format!("{OLD_LABEL}.plist"))
 }
 
+/// Windows 는 옛 등록과 지금 등록이 같은 task.xml 을 쓰므로, 안에 적힌 실행 파일로 가림
 pub fn old_enabled(data: &Path) -> bool {
-    old_file(data).exists()
+    if !WIN {
+        return old_plist().exists();
+    }
+    let text = task_text(&data.join("run").join("task.xml")).unwrap_or_default();
+    [r"\hsm-background.exe", r"\hsm.exe"].iter().any(|n| text.contains(n))
 }
 
-/// 데이터 폴더를 옮기는 동안 옛 등록이 관리자를 띄우지 않게 함. 등록은 adopt_old 까지 남겨 둠.
+fn task_text(file: &Path) -> Option<String> {
+    let bytes = std::fs::read(file).ok()?;
+    Some(String::from_utf16_lossy(&bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>()))
+}
+
+/// 이어받는 동안 옛 등록이 관리자를 띄우지 않게 함. 등록은 adopt_old 까지 남겨 둠.
 /// in_manager: 옛 등록이 띄운 관리자일 수 있어 맥에서 내리지 않음(내리면 이 프로세스가 꺼짐)
 pub fn pause_old(in_manager: bool) -> Result<()> {
     if WIN {
@@ -79,7 +89,7 @@ pub fn adopt_old() -> Result<()> {
     if WIN {
         util::run(&["schtasks", "/Delete", "/TN", OLD_TASK, "/F"], None, &[], 30.0, None);
     } else {
-        let _ = std::fs::remove_file(old_file(util::data()));
+        let _ = std::fs::remove_file(old_plist());
     }
     done
 }
@@ -140,12 +150,7 @@ fn program_in(text: &str) -> Option<PathBuf> {
 }
 
 fn registered() -> Option<PathBuf> {
-    let bytes = std::fs::read(file()).ok()?;
-    let text = if WIN {
-        String::from_utf16_lossy(&bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>())
-    } else {
-        String::from_utf8_lossy(&bytes).into_owned()
-    };
+    let text = if WIN { task_text(&file())? } else { String::from_utf8_lossy(&std::fs::read(file()).ok()?).into_owned() };
     program_in(&text)
 }
 

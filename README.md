@@ -299,7 +299,7 @@ TypeScript 프로젝트는 두 방법으로 실행합니다.
 
 ## 데이터 폴더
 
-맥은 `~/Library/Application Support/mallang-site-manager`, 윈도우는 `%APPDATA%\mallang-site-manager`입니다.
+맥은 `~/Library/Application Support/mallang-site-manager`, 윈도우는 `%APPDATA%\mallang-site-manager`입니다. 0.12.5 이전부터 쓰던 윈도우는 `%APPDATA%\hossam-site-manager`를 그대로 씁니다.
 
 - `sites.json`: 사이트 설정입니다. 비밀번호는 해시로만 저장합니다.
 - `sites.json.bak`: 마지막으로 잘 저장한 사이트 설정의 사본입니다. `sites.json`이 깨지거나 없어지면 이 사본에서 되살리고 창에 알립니다. 깨진 원본은 `sites.json.broken-<시각>`으로 남깁니다.

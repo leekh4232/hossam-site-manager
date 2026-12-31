@@ -373,6 +373,10 @@ try {{
         throw '새 프로그램을 제자리에 놓지 못해 원래 것으로 되돌림'
     }}
     $done = $true
+    # 바로 가기, 앱 관리자, MCP 등록이 옛 이름의 실행 파일을 가리키면 그 이름으로도 켜지게 함
+    foreach ($n in @('Hossam Site Manager.exe', '{BINARY}'), @('hsm.exe', '{CLI}'), @('hsm-background.exe', '{BACKGROUND}')) {{
+        if (Test-Path -LiteralPath "$old\$($n[0])") {{ Copy-Item -LiteralPath "$app\$($n[1])" -Destination "$app\$($n[0])" -Force }}
+    }}
 }} catch {{
     Set-Content -LiteralPath {error} -Value $_.Exception.Message -Encoding UTF8
     # 창이 아직 떠 있으면 아래 줄은 그 창을 앞으로 올리기만 하므로, 꺼진 관리자는 따로 켬
@@ -387,6 +391,7 @@ for ($i = 0; $done -and $i -lt 60 -and (Test-Path -LiteralPath $old); $i++) {{
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 "#,
         CLI = crate::client::CLI,
+        BACKGROUND = crate::client::BACKGROUND,
         alive = alive(pids),
         app = ps(&s(folder)),
         work = ps(&s(archive.parent().unwrap_or(Path::new(".")))),
@@ -633,6 +638,37 @@ mod tests {
         assert_eq!(marker.is_some_and(|m| root.join(m).exists()), marker.is_some());
         assert!(!root.join("Installed.app.new").exists());
         assert!(!work.exists() && !root.join("Installed.app.old").exists() && !root.join("err.txt").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 0.12.5 부터 쓰던 폴더는 업데이트한 뒤에도 옛 이름의 실행 파일로 켜짐
+    #[cfg(windows)]
+    #[test]
+    fn windows_update_keeps_old_names() {
+        use crate::client::{BACKGROUND, CLI};
+        let root = std::env::temp_dir().join(format!("hsm-swap-test-{}", std::process::id()));
+        let (new, app, work) = (root.join("src").join(BUNDLE), root.join("Hossam Site Manager"), root.join("work"));
+        for dir in [&new, &app, &work] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        // 마지막에 창을 띄우므로 바로 끝나는 프로그램으로 채움
+        for name in [BINARY, CLI, BACKGROUND] {
+            std::fs::copy(r"C:\Windows\System32\hostname.exe", new.join(name)).unwrap();
+        }
+        for name in ["Hossam Site Manager.exe", "hsm.exe", "hsm-background.exe"] {
+            std::fs::write(app.join(name), "old").unwrap();
+        }
+        let zip = work.join(ASSET);
+        assert!(Command::new("tar").args(["-a", "-cf"]).arg(&zip).arg("-C").arg(root.join("src")).arg(BUNDLE).status().unwrap().success());
+        let script = windows_script(&app, &zip, &[u32::MAX]).replace(&ps(&s(&paths::update_error())), &ps(&s(&root.join("err.txt"))));
+        let file = root.join("run.ps1");
+        std::fs::write(&file, format!("\u{feff}{script}")).unwrap();
+        assert!(Command::new("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(&file).status().unwrap().success());
+        assert!(!root.join("err.txt").exists(), "{}", std::fs::read_to_string(root.join("err.txt")).unwrap_or_default());
+        let want = std::fs::read(app.join(BINARY)).unwrap();
+        for name in ["Hossam Site Manager.exe", "hsm.exe", "hsm-background.exe"] {
+            assert_eq!(std::fs::read(app.join(name)).unwrap(), want, "{name}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }

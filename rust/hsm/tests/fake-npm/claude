@@ -1,0 +1,3 @@
+#!/bin/sh
+# npm 이 함께 두는 sh 스크립트. 윈도우에서는 실행되지 않음
+exec node "$(dirname "$0")/fake.js" claude "$@"

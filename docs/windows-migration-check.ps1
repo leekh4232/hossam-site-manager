@@ -1,4 +1,4 @@
-﻿# 실제 앱이 돌고 있는 윈도우에서 자료 이전만 떼어 확인함. 순서와 까닭은 windows-migration.md
+﻿# 실제 앱이 돌고 있는 윈도우에서 자료와 MCP 등록을 이어받는 것만 떼어 확인함. 순서와 까닭은 windows-migration.md
 # powershell -NoProfile -ExecutionPolicy Bypass -File docs\windows-migration-check.ps1 -OldApp <0.12.5 폴더> -NewApp <새 앱 폴더> -HealthUrl <Class Manager 의 healthz 주소>
 # - 앱은 Invoke-Isolated 로만 부름. 임시 폴더를 가리키는 환경 변수를 자식마다 직접 넣으므로, 이 창의 환경에 기대지 않음
 # - 실제 앱의 상태를 단계마다 견주어 하나라도 다르면 멈춤. 임시 폴더의 앱만 끄고 지움
@@ -27,7 +27,6 @@ $isolated = @{
     CLAUDE_CONFIG_DIR = "$T\claude"; CODEX_HOME = "$T\codex"; DISABLE_AUTOUPDATER = "1"; HSM_NO_TRAY = "1"
 }
 $data = "$T\Roaming\hossam-site-manager"
-$moved = "$T\Roaming\mallang-site-manager"
 
 $deadline = (Get-Date).AddSeconds($LimitSeconds)
 
@@ -154,7 +153,21 @@ function Wait-Until([string]$what, [scriptblock]$check) {
     Write-Host "통과: $what"
 }
 
-function Test-Junction([string]$path) { (Test-Path -LiteralPath $path) -and [bool]((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) }
+
+# 실패한 까닭을 임시 폴더를 지우기 전에 보여 줌. 토큰, 비밀번호, 긴 무작위 글은 가림
+function Show-Logs {
+    $token = if (Test-Path -LiteralPath "$data\token") { [IO.File]::ReadAllText("$data\token").Trim() }
+    foreach ($f in "$data\notice.txt", "$data\logs\manager.log", "$data\logs\caddy.log", "$T\claude\.claude.json", "$T\codex\config.toml") {
+        if (-not (Test-Path -LiteralPath $f)) { Write-Host "--- 없음: $f"; continue }
+        Write-Host "--- $f"
+        # 앱이 쓰고 있는 파일도 읽힘
+        foreach ($line in Get-Content -LiteralPath $f -Tail 60 -Encoding UTF8) {
+            if ($token) { $line = $line.Replace($token, "(가림)") }
+            $line = $line -replace '(?i)((?:token|secret|password|passwd|api_?key|authorization|bearer)["'']?\s*[:=]?\s*["'']?)[^\s"'',]+', '$1(가림)'
+            Write-Host ("  " + ($line -replace '[A-Za-z0-9_\-]{32,}', '(가림)'))
+        }
+    }
+}
 function Test-Site { "$(& curl.exe -s --max-time 5 "http://localhost:$site/")" -eq "check-site" }
 function Write-Text([string]$path, [string]$text) {
     [void][IO.Directory]::CreateDirectory((Split-Path $path))
@@ -203,12 +216,18 @@ try {
     [void](Invoke-Isolated $newExe @("manager", "start"))
     Wait-Until "새 앱의 사이트" { Test-Site }
     Write-Host ("사이트가 다시 열릴 때까지 {0:N1}초" -f ((Get-Date) - $began).TotalSeconds)
-    Assert-RealSame "새 앱이 자료를 옮긴 뒤"
-    if (-not (Test-Junction $data)) { throw "옛 자리에 정션이 없음" }
-    if (-not (Test-Path -LiteralPath $moved) -or (Test-Junction $moved)) { throw "새 자리가 폴더가 아님" }
-    if ([IO.File]::ReadAllText("$moved\secrets\check\key.txt") -ne "keep") { throw "비밀 파일이 다름" }
-    foreach ($f in "sites.json", "certs.json") { if ([IO.File]::ReadAllText("$moved\$f") -match "hossam-site-manager") { throw "$f 에 옛 경로가 남음" } }
-    Wait-Until "MCP 등록을 옮김" { -not (Test-Path -LiteralPath "$moved\run\move-mcp") }
+    Assert-RealSame "새 앱이 자료를 이어받은 뒤"
+    # 방화벽 규칙이 Caddy 의 경로에 걸려 있어 자료 폴더는 옛 자리에 그대로 있어야 함
+    if (Test-Path -LiteralPath "$T\Roaming\mallang-site-manager") { throw "자료 폴더가 새로 생김" }
+    if ([IO.File]::ReadAllText("$data\secrets\check\key.txt") -ne "keep") { throw "비밀 파일이 다름" }
+    $web = Get-NetTCPConnection -State Listen -LocalPort $site | Select-Object -First 1 | ForEach-Object { (Get-Process -Id $_.OwningProcess).Path }
+    if ("$web" -notlike "*\hossam-site-manager\bin\caddy-*.exe") { throw "Caddy 의 경로가 달라짐: $web" }
+    # 한 번 해 보고 실패하면 이 파일에 횟수를 적고, 까닭은 manager.log 에 남김
+    Wait-Until "MCP 등록을 옮김" {
+        $mark = "$data\run\move-mcp"
+        if ((Test-Path -LiteralPath $mark) -and (Get-Item -LiteralPath $mark).Length) { throw "MCP 등록을 옮기지 못함. 까닭은 아래 manager.log" }
+        -not (Test-Path -LiteralPath $mark)
+    }
     foreach ($c in @("claude", "$T\claude\.claude.json"), @("codex", "$T\codex\config.toml")) {
         if (-not (Get-Command $c[0] -ErrorAction SilentlyContinue)) { Write-Host "건너뜀: $($c[0]) 가 없음"; continue }
         $text = [IO.File]::ReadAllText($c[1])
@@ -224,12 +243,10 @@ try {
     $passed = $true
 } finally {
     if (Test-Path -LiteralPath $T) {
+        if (-not $passed) { Write-Host "멈춘 까닭: $($Error[0])"; Show-Logs }
         # 임시 폴더의 관리자만 꺼짐. 토큰이 달라 실제 관리자는 이 요청을 받지 않음
-        # config.json 이 없으면 포트가 기본값이 되어 실제 관리자를 부르므로, 있는 쪽으로만 끔
-        $exe = if (Test-Path -LiteralPath "$data\config.json") { $oldExe } elseif (Test-Path -LiteralPath "$moved\config.json") { $newExe }
-        if ($exe) { Write-Host (Invoke-Isolated $exe @("manager", "stop") $false) }
-        # 정션을 먼저 떼어 내야 가리키는 폴더까지 두 번 지우지 않음
-        if (Test-Junction $data) { [IO.Directory]::Delete($data) }
+        # config.json 이 없으면 포트가 기본값이 되어 실제 관리자를 부르므로 부르지 않음
+        if (Test-Path -LiteralPath "$data\config.json") { Write-Host (Invoke-Isolated $oldExe @("manager", "stop") $false) }
         Start-Sleep -Seconds 2
         Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $T) { Write-Host "지우지 못한 임시 폴더: $T" }

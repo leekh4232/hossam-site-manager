@@ -613,6 +613,21 @@ fn en_address(text: &str) -> Option<String> {
     None
 }
 
+/// 실행 파일의 이름으로 찾아볼 파일들. Windows 는 PATHEXT 의 확장자가 붙은 것만 봄.
+/// npm 은 codex(sh 스크립트), codex.cmd, codex.ps1 을 함께 두는데 확장자 없는 것은 Windows 에서 실행되지 않음
+pub fn exe_names(name: &str) -> Vec<String> {
+    let pathext = std::env::var("PATHEXT").ok().filter(|e| !e.is_empty()).unwrap_or(".COM;.EXE;.BAT;.CMD".into()).to_lowercase();
+    names_with(name, WIN.then_some(&pathext))
+}
+
+fn names_with(name: &str, pathext: Option<&str>) -> Vec<String> {
+    let exts: Vec<&str> = pathext.unwrap_or("").split(';').filter(|e| !e.is_empty()).collect();
+    if exts.is_empty() || exts.iter().any(|e| name.to_lowercase().ends_with(e)) {
+        return vec![name.into()];
+    }
+    exts.iter().map(|e| format!("{name}{e}")).collect()
+}
+
 /// PATH 에서 실행 파일을 찾음(Python 의 shutil.which). Windows 는 PATHEXT 의 확장자도 붙여 봄
 pub fn which(name: &str) -> Option<PathBuf> {
     which_all(name).into_iter().find(|p| p.is_file())
@@ -621,13 +636,9 @@ pub fn which(name: &str) -> Option<PathBuf> {
 /// PATH 에 있는 같은 이름의 것을 차례대로 모두. Windows 의 Store 별칭은 파일로 읽히지 않으므로 그 자리에 있는지만 봄
 pub fn which_all(name: &str) -> Vec<PathBuf> {
     let Some(path) = std::env::var_os("PATH") else { return Vec::new() };
-    let exts: Vec<String> = if WIN {
-        std::env::var("PATHEXT").unwrap_or(".COM;.EXE;.BAT;.CMD".into()).split(';').map(|e| e.to_lowercase()).collect()
-    } else {
-        vec![String::new()]
-    };
+    let names = exe_names(name);
     let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    dirs.iter().flat_map(|d| exts.iter().map(move |e| d.join(format!("{name}{e}")))).filter(|p| p.symlink_metadata().is_ok()).collect()
+    dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).filter(|p| p.symlink_metadata().is_ok()).collect()
 }
 
 /// 로컬의 평문 HTTP 요청 하나. (상태 코드, 본문). Connection: close 로 보내 끝까지 읽음
@@ -677,6 +688,16 @@ fn dechunk(mut raw: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// npm 이 함께 두는 확장자 없는 sh 스크립트를 윈도우에서 고르지 않음
+    #[test]
+    fn windows_looks_only_for_runnable_names() {
+        let ext = Some(".com;.exe;.cmd;");
+        assert_eq!(names_with("codex", ext), ["codex.com", "codex.exe", "codex.cmd"]);
+        assert_eq!(names_with("Codex.CMD", ext), ["Codex.CMD"]);
+        assert_eq!(names_with("node18.2", ext)[1], "node18.2.exe");
+        assert_eq!(names_with("codex", None), ["codex"]);
+    }
 
     #[test]
     fn run_merges_output_and_reports_codes() {

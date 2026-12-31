@@ -59,7 +59,7 @@ cmake --build build/window -j8
 
 | 환경 변수 | 뜻 |
 |---|---|
-| `HSM_DATA_DIR` | 데이터 폴더. 없으면 맥 `~/Library/Application Support/mallang-site-manager`, Windows `%APPDATA%\mallang-site-manager` |
+| `HSM_DATA_DIR` | 데이터 폴더. 없으면 맥 `~/Library/Application Support/mallang-site-manager`, Windows `%APPDATA%\mallang-site-manager`(0.12.5 이전부터 쓰던 컴퓨터는 `%APPDATA%\hossam-site-manager` 그대로) |
 | `HSM_EXE` | 부를 `hsm`. 없으면 창 실행 파일과 같은 폴더의 `mallang-site-manager`(`mallang-site-manager.exe`). 개발 중에는 `window/dev/hsm_shim.py` |
 
 ## 개발 중 확인

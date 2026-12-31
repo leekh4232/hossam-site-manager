@@ -144,6 +144,7 @@ bool Backend::settle(bool stay) {
     if (!frozen())
         return false;
     try {
+        // 윈도우는 옮기지 않아 늘 0 을 돌려줌
         if (!stay && QCoreApplication::applicationDirPath().contains("Hossam Site Manager")
             && runHsm({"__relocate", QString::number(QCoreApplication::applicationPid())}, 3) == 3)
             return true;

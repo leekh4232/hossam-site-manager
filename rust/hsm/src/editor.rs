@@ -19,17 +19,12 @@ fn need_folder(folder: &str) -> Result<()> {
     Ok(())
 }
 
-/// 실행 파일을 PATH 에서 찾음(Python 의 shutil.which). Windows 는 PATHEXT 의 확장자도 붙여 봄
+/// 실행 파일을 PATH 에서 찾음(Python 의 shutil.which)
 pub fn which(name: &str, path: &[String]) -> Option<PathBuf> {
-    let exts: Vec<String> = if WIN {
-        let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-        std::iter::once(String::new()).chain(pathext.split(';').filter(|e| !e.is_empty()).map(|e| e.to_string())).collect()
-    } else {
-        vec![String::new()]
-    };
+    let names = util::exe_names(name);
     for dir in path.iter().filter(|d| !d.is_empty()) {
-        for ext in &exts {
-            let candidate = Path::new(dir).join(format!("{name}{ext}"));
+        for name in &names {
+            let candidate = Path::new(dir).join(name);
             if is_executable(&candidate) {
                 return Some(candidate);
             }

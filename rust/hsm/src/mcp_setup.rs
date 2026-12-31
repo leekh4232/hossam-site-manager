@@ -130,6 +130,12 @@ fn claude_config(home: Option<&Path>) -> PathBuf {
     }
 }
 
+/// Codex 의 설정에 옛 이름이 있는지. 등록하지 않은 컴퓨터에서 codex 를 부르지 않게 먼저 봄
+fn codex_mentions_old(home: Option<&Path>) -> bool {
+    let base = home.map(Path::to_path_buf).or_else(|| std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()).map(PathBuf::from)).unwrap_or_else(|| util::home().join(".codex"));
+    std::fs::read_to_string(base.join("config.toml")).is_ok_and(|t| t.contains(OLD))
+}
+
 fn command_of(s: &Value) -> Vec<String> {
     let first = s.get("command").and_then(Value::as_str).filter(|c| !c.is_empty()).or_else(|| s.get("url").and_then(Value::as_str)).unwrap_or("");
     let args = s.get("args").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -189,6 +195,9 @@ pub fn move_old(command: &[String]) -> Result<()> {
 }
 
 fn move_one(t: &Target, command: &[String], path: &[String]) -> std::result::Result<(), String> {
+    if t.key == "codex" && !codex_mentions_old(t.home.as_deref()) {
+        return Ok(());
+    }
     let Some(mut old) = entry(t, OLD, path)? else { return Ok(()) };
     // 같은 이름을 다른 프로그램이 쓰고 있으면 두고 감
     if !command_of(&old)[0].contains(crate::legacy::OLD_BUNDLE) {

@@ -896,29 +896,6 @@ pub fn move_data_paths(old: &Path) -> Result<()> {
     commit_locked(new)
 }
 
-/// 데이터 폴더의 이름을 바꿀 수 있게 Apache 가 잡은 로그를 놓게 함. PHP 사이트의 설정은 apply_sites 가 다시 만듦.
-/// 앱이 직접 띄운 Apache 는 출력 파일까지 잡고 있어 끔. 껐으면 true
-#[cfg(windows)]
-pub fn release() -> Result<bool> {
-    if !is_dir(&here()) || !running().unwrap_or(false) {
-        return Ok(false);
-    }
-    if exists(&sites_conf()) {
-        let _g = lock();
-        commit_locked(vec![(sites_conf(), sites_text(&[])?)])?;
-    }
-    if service()?.is_some() {
-        return Ok(false);
-    }
-    command("stop")?;
-    wait(false)
-}
-
-#[cfg(not(windows))]
-pub fn release() -> Result<bool> {
-    Ok(false)
-}
-
 // ---- PHP 사이트
 
 fn port_open(port: u16) -> bool {

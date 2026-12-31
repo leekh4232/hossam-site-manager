@@ -156,7 +156,17 @@ jobs:
           if ($LASTEXITCODE) { throw "0.12.5 를 받지 못함" }
           Expand-Archive "$env:RUNNER_TEMP\old.zip" "$at\old"
           Expand-Archive mallang-site-manager-windows-x64.zip "$at\new"
+          $env:PATH = "$PWD\rust\hsm\tests\fake-npm;$env:PATH"  # npm 으로 설치한 것처럼 둔 가짜 claude, codex
           & powershell -NoProfile -ExecutionPolicy Bypass -File docs\windows-migration-check.ps1 -OldApp "$at\old\Hossam Site Manager" -NewApp "$at\new\mallang-site-manager"
+          exit $LASTEXITCODE
+      - name: 시험(Windows 방화벽)
+        if: runner.os == 'Windows' && env.WINDOW_TESTS == 'ON' && steps.rust.outcome == 'success'
+        timeout-minutes: 15
+        shell: powershell
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $at = "$env:RUNNER_TEMP\migration"
+          & powershell -NoProfile -ExecutionPolicy Bypass -File window\tools\ci_firewall.ps1 -OldApp "$at\old\Hossam Site Manager" -NewApp "$at\new\mallang-site-manager"
           exit $LASTEXITCODE
       - name: hsm 빌드가 실패했음을 알림
         if: steps.rust.outcome != 'success'
