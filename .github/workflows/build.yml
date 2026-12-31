@@ -24,8 +24,9 @@ on:
 env:
   QT_VERSION: "6.12.1"
   # Windows 판을 릴리스에 붙일지. 0.6.1 부터 Windows 에서 확인을 마쳐 "true"
-  # "false": 태그 빌드에서 Windows zip 은 아티팩트로만 올리고 릴리스에는 맥 zip 만 붙임. Windows 빌드가 실패해도 맥 릴리스는 나감
-  # "true" : 릴리스에 Windows zip 도 붙임. 이때는 Windows 빌드가 실패하면 릴리스도 멈춤
+  # "false": 태그 빌드에서 Windows zip 은 아티팩트로만 올리고 릴리스에는 맥 zip 만 붙임
+  # "true" : 릴리스에 Windows zip 도 붙임
+  # 어느 쪽이든 맥이나 Windows 의 빌드·시험이 하나라도 실패하면 릴리스하지 않음
   RELEASE_WINDOWS: "true"
   # 관리 창의 시험도 만들지
   WINDOW_TESTS: ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.test) && 'ON' || 'OFF' }}
@@ -176,8 +177,8 @@ jobs:
           exit 1
 
   release:
-    # Windows 쪽이 실패해도 맥 zip 만으로 릴리스를 낼 수 있게 always() 로 둠. 붙일 파일은 아래에서 고름
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.gate.outputs.go == 'true' && needs.build.result != 'cancelled' && needs.build.result != 'skipped'
+    # 맥과 Windows 의 빌드와 시험이 모두 성공했을 때만 돎. always() 를 넣으면 시험이 실패해도 릴리스가 나감
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: [gate, build]
     runs-on: ubuntu-latest
     permissions:

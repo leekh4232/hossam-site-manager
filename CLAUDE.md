@@ -44,7 +44,8 @@ gh release upload v0.6.1 릴리스폴더/latest.json --clobber
 
 ### 윈도우 판 릴리스
 
-- `build.yml` 맨 위 `RELEASE_WINDOWS`가 `"true"`면 윈도우 zip도 릴리스에 붙고, 윈도우 빌드가 실패하면 릴리스도 멈춤
+- `build.yml` 맨 위 `RELEASE_WINDOWS`가 `"true"`면 윈도우 zip도 릴리스에 붙음
+- 맥이나 윈도우의 빌드와 시험이 하나라도 실패하면 `RELEASE_WINDOWS`와 상관없이 릴리스하지 않음
 - `"false"`면 윈도우 zip은 아티팩트로만 올라가고 맥 릴리스만 나감
 - `hossam-site-manager-*.zip`과 그 안의 맨 위 폴더 이름(`Hossam Site Manager`)은 0.12.5까지의 자동 업데이트가 찾으므로 빼거나 바꾸지 않음. 새 앱은 `mallang-site-manager-*.zip`을 받음
 

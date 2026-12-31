@@ -47,6 +47,15 @@ function Test-Lab([string]$folder, [string]$what) {
 
 $build = [Environment]::OSVersion.Version.Build
 $image = "mcr.microsoft.com/windows/nanoserver:$(if ($build -ge 26100) { 'ltsc2025' } else { 'ltsc2022' })"
+# Docker 서비스가 꺼진 채로 시작하는 실행이 있음
+$end = (Get-Date).AddMinutes(3)
+while ($true) {
+    Start-Service docker -ErrorAction SilentlyContinue
+    & cmd /c "docker version >nul 2>nul"
+    if (-not $LASTEXITCODE) { break }
+    if ((Get-Date) -gt $end) { throw "3분 안에 Docker 가 준비되지 않음(서비스: $((Get-Service docker).Status))" }
+    Start-Sleep -Seconds 3
+}
 & docker pull -q $image
 & docker run -d --name probe $image cmd /c "ping -t 127.0.0.1 >nul"
 if ($LASTEXITCODE) { throw "컨테이너를 띄우지 못함" }
