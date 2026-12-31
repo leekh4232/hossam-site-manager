@@ -142,6 +142,18 @@ jobs:
           name: hsm-${{ runner.os }}
           path: "*-site-manager-*.zip"
           if-no-files-found: error
+      # 실제 앱이 도는 컴퓨터에서 쓸 점검 스크립트를, 묶은 zip 과 공개된 0.12.5 로 먼저 돌려 봄
+      - name: 시험(Windows 자료 이전 점검 스크립트)
+        if: runner.os == 'Windows' && env.WINDOW_TESTS == 'ON' && steps.rust.outcome == 'success'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $at = "$env:RUNNER_TEMP\migration"
+          Invoke-WebRequest -UseBasicParsing "https://github.com/leekh4232/hossam-site-manager/releases/download/v0.12.5/hossam-site-manager-windows-x64.zip" -OutFile "$env:RUNNER_TEMP\old.zip"
+          Expand-Archive "$env:RUNNER_TEMP\old.zip" "$at\old"
+          Expand-Archive mallang-site-manager-windows-x64.zip "$at\new"
+          & powershell -NoProfile -ExecutionPolicy Bypass -File docs\windows-migration-check.ps1 -OldApp "$at\old\Hossam Site Manager" -NewApp "$at\new\mallang-site-manager"
+          exit $LASTEXITCODE
       - name: hsm 빌드가 실패했음을 알림
         if: steps.rust.outcome != 'success'
         shell: bash
